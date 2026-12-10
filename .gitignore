@@ -1,0 +1,21 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude Code personal settings (shared settings.json is fine to commit)
+.claude/settings.local.json
+**/.claude/settings.local.json
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Backend (Spring Boot, later)
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+
+# Claude Code runtime files
+.claude/*.lock

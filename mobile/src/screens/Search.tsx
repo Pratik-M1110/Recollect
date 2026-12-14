@@ -1,126 +1,93 @@
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+// Search the way you remember: "I want to learn dsa", "inheritance", "@creator", "aws last year".
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { useStore } from '../store';
-import { alpha, F, useTheme } from '../theme';
+import { F, useTheme } from '../theme';
 import { Icon } from '../icons';
-import { Body, Card, Chip, Eyebrow, H1, Highlight, MiniRow, Thumb, useCats } from '../ui';
-import { agoTxt, displayTitle, search } from '../logic';
+import { Body, Btn, Chip, Highlight, Row, SearchBox, Title } from '../ui';
+import { captionLine, search } from '../logic';
+import { topicById } from '../topics';
+
+const IDEAS = ['I want to learn DSA', 'system design', 'money tips', 'useful websites', 'AI tools', 'interview tips', 'government schemes', 'saved last month'];
+const PAGE = 40;
 
 export function Search() {
   const t = useTheme();
-  const C = useCats();
-  const { items, openDetail, searchQ, setSearchQ } = useStore();
-  const res = useMemo(() => search(items, searchQ, C.cats), [items, searchQ]);
-
-  // Suggestions built from your own data: creators and categories you actually use.
-  const suggestions = useMemo(() => {
-    const creators = [...new Set(items.map((i) => i.creator).filter(Boolean))].slice(0, 3).map((c) => '@' + c);
-    const cats = [...new Set(items.flatMap((i) => i.cats))].slice(0, 3).map((c) => C.name(c).toLowerCase());
-    return [...creators, ...cats, 'last week', 'yesterday'].slice(0, 7);
-  }, [items]);
-
-  const top = res.hits[0];
-  const strong = top && top.score >= 3;
+  const { items, openDetail, searchQ, setSearchQ, tab } = useStore();
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (tab === 'search' && !searchQ) {
+      const id = setTimeout(() => inputRef.current?.focus(), 60);
+      return () => clearTimeout(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+  const q = useDeferredValue(searchQ);
+  const res = useMemo(() => search(items, q), [items, q]);
+  const [limit, setLimit] = useState(PAGE);
 
   return (
-    <View style={{ gap: 18 }}>
-      <View>
-        <Eyebrow>Search by memory</Eyebrow>
-        <H1 size={34} style={{ marginTop: 8 }}>
-          What do you{'\n'}remember?
-        </H1>
-      </View>
-
-      <View style={[st.bar, { backgroundColor: t.surface, borderColor: t.accent }]}>
-        <Icon name="spark" color={t.ink} />
+    <View style={{ gap: 16 }}>
+      <Title>Search</Title>
+      <SearchBox>
         <TextInput
           value={searchQ}
-          onChangeText={setSearchQ}
-          placeholder="a cafe, a creator, last week…"
+          onChangeText={(v) => {
+            setSearchQ(v);
+            setLimit(PAGE);
+          }}
+          placeholder="I want to learn…"
           placeholderTextColor={t.muted}
-          autoFocus={!searchQ}
+          ref={inputRef}
           returnKeyType="search"
-          style={{ flex: 1, fontFamily: F.body, fontSize: 16, color: t.ink, paddingVertical: 0 }}
+          style={{ flex: 1, fontFamily: F.medium, fontSize: 16, color: t.ink, paddingVertical: 12 }}
         />
         {searchQ ? (
-          <Pressable onPress={() => setSearchQ('')} hitSlop={10} style={[st.clear, { backgroundColor: t.surface2 }]}>
+          <Pressable onPress={() => setSearchQ('')} hitSlop={10} style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: t.surface2, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="x" size={16} color={t.ink} />
           </Pressable>
         ) : null}
-      </View>
-
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8 }}>
-        {suggestions.map((s) => (
-          <Chip key={s} label={s} onPress={() => setSearchQ(s)} />
-        ))}
-      </ScrollView>
+      </SearchBox>
 
       {!searchQ.trim() ? (
-        <Card>
-          <Body muted>
-            Type anything you half remember: a word from your note, a creator, a category, or when you saved it ("last week", "march").
-          </Body>
-        </Card>
-      ) : !res.hits.length ? (
-        <Card style={{ gap: 6 }}>
-          <Text style={{ fontFamily: F.bodySemi, fontSize: 15, color: t.ink }}>Nothing close to that.</Text>
-          <Body muted>
-            Instagram only shares the link, so search finds words from titles, notes, creators and categories you added. Try one word, or a date like
-            "last month".
-          </Body>
-        </Card>
-      ) : (
         <View style={{ gap: 12 }}>
-          <Eyebrow>
-            {res.hits.length === 1 ? 'Best match' : `Best match · ${res.hits.length} found`}
+          <Body muted>Type what it was about, in your own words. Topics, captions, creators, your old Instagram folders and dates all count.</Body>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {IDEAS.map((s) => (
+              <Chip key={s} label={s} onPress={() => setSearchQ(s)} />
+            ))}
+          </View>
+        </View>
+      ) : (
+        <View style={{ gap: 10 }}>
+          <Text style={{ fontFamily: F.semi, fontSize: 14, color: t.muted }}>
+            {res.hits.length ? `${res.hits.length} reel${res.hits.length === 1 ? '' : 's'}` : 'Nothing yet'}
+            {res.topics.length ? ` · ${res.topics.map((x) => `${topicById(x).emoji} ${topicById(x).name}`).join(', ')}` : ''}
             {res.dateLabel ? ` · saved ${res.dateLabel}` : ''}
-          </Eyebrow>
-          <Pressable onPress={() => openDetail(top.item.id)} style={[st.best, { backgroundColor: t.surface, borderColor: t.accent }]}>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <Thumb item={top.item} width={84} />
-              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                <Text style={{ fontFamily: F.mono, fontSize: 10.5, letterSpacing: 0.6, textTransform: 'uppercase', color: t.accent }}>
-                  {top.words.length ? (strong ? 'Strong match' : 'Possible match') : 'Saved ' + (res.dateLabel ?? '')}
-                </Text>
-                <Highlight
-                  text={displayTitle(top.item, C.cats)}
-                  words={top.words}
-                  style={{ fontFamily: F.displayBold, fontSize: 18, lineHeight: 21, color: t.ink }}
-                />
-                <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.muted }}>
-                  {top.item.creator ? `@${top.item.creator} · ` : ''}saved {agoTxt(top.item.savedAt)}
-                </Text>
-              </View>
-            </View>
-            {top.words.length ? (
-              <View style={[st.why, { backgroundColor: alpha(t.accent, 0.1) }]}>
-                <Text style={{ fontFamily: F.mono, fontSize: 10.5, letterSpacing: 0.6, textTransform: 'uppercase', color: t.accent }}>Why it matched</Text>
-                <Text style={{ fontFamily: F.body, fontSize: 13, color: t.ink }}>
-                  Found "{top.words.join('", "')}" in its {top.fields.join(', ')}.
-                </Text>
-                {top.item.note ? (
-                  <Highlight text={`Your note: "${top.item.note}"`} words={top.words} style={{ fontFamily: F.body, fontSize: 13, color: t.muted }} />
-                ) : null}
-              </View>
-            ) : null}
-          </Pressable>
-          {res.hits.length > 1 ? (
-            <>
-              <Eyebrow style={{ marginTop: 4 }}>Also close</Eyebrow>
-              {res.hits.slice(1, 20).map((h) => (
-                <MiniRow key={h.item.id} item={h.item} onPress={() => openDetail(h.item.id)} />
-              ))}
-            </>
-          ) : null}
+          </Text>
+          {res.hits.slice(0, limit).map((h) => {
+            const cap = captionLine(h.item.caption);
+            const line = h.item.title || !cap ? cap : captionLine(h.item.caption.slice(h.item.caption.indexOf(cap) + cap.length));
+            return (
+              <Row
+                key={h.item.id}
+                item={h.item}
+                onPress={() => openDetail(h.item.id)}
+                extra={
+                  <>
+                    {line && h.words.length ? (
+                      <Highlight text={line.length > 90 ? line.slice(0, 89) + '…' : line} words={h.words} style={{ fontFamily: F.regular, fontSize: 13, lineHeight: 18, color: t.ink2 }} />
+                    ) : null}
+                    <Text style={{ fontFamily: F.medium, fontSize: 12, color: t.accent }}>Matched: {h.why.join(', ')}</Text>
+                  </>
+                }
+              />
+            );
+          })}
+          {res.hits.length > limit ? <Btn kind="ghost" label={`Show more (${res.hits.length - limit} left)`} onPress={() => setLimit((l) => l + PAGE)} /> : null}
+          {!res.hits.length ? <Body muted>Try fewer or different words: a topic ("dsa"), something from the caption, or a creator.</Body> : null}
         </View>
       )}
     </View>
   );
 }
-
-const st = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, paddingLeft: 16, paddingRight: 8, borderRadius: 16, borderWidth: 1.5 },
-  clear: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  best: { gap: 12, padding: 14, borderRadius: 20, borderWidth: 1.5 },
-  why: { borderRadius: 12, padding: 12, gap: 4 },
-});

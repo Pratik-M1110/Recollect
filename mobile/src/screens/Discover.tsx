@@ -1,0 +1,371 @@
+// Discover: a full-screen feed of your own saves. The reel on screen plays right here; swipe up
+// for the next. Reels you haven't seen come first, and "More like this" slots related reels in right after the one you're watching.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View, type ListViewToken } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStore } from '../store';
+import { alpha, F, useTheme } from '../theme';
+import { Icon, type IconName } from '../icons';
+import { Btn, Chip, Cover, Press } from '../ui';
+import { Embed, useZooming } from '../embed';
+import { DeleteSheet } from './DeleteSheet';
+import { AskSheet } from './AskSheet';
+import { agoTxt, displayTitle, related, shuffled, topicCounts } from '../logic';
+import { factText } from '../facts';
+import { ALL_TOPICS, topicById } from '../topics';
+import type { Item } from '../db';
+
+type Page = { key: string; id: number; why?: string };
+
+const HEADER = 84; // topic chips + counter, floating over the feed
+
+export function Discover() {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { items, byId, seen, explored, markSeen, openDetail, discoverTopic, setDiscoverTopic, setTab, openTopic, toggleFav, showToast, detailId, remove, igSignedIn, tab, watched } = useStore();
+  const [del, setDel] = useState<Item | null>(null);
+  const [askId, setAskId] = useState<number | null>(null);
+  const [pageH, setPageH] = useState(0);
+  const [seed, setSeed] = useState(() => String(Date.now()));
+  const [index, setIndex] = useState(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
+  const listRef = useRef<FlatList<Page>>(null);
+  const zoomLock = useZooming();
+
+  // The order is fixed per topic/session so covers arriving don't reshuffle what you're swiping.
+  // Reels that play here come before ones Instagram only plays in its app.
+  const initial = useMemo<Page[]>(() => {
+    const all = itemsRef.current;
+    // "Loved": everything you hearted, newest heart first, no shuffling.
+    if (discoverTopic === 'loved') {
+      return all
+        .filter((i) => i.fav)
+        .sort((a, b) => b.fav - a.fav)
+        .map((it) => ({ key: `r${it.id}`, id: it.id }));
+    }
+    const base = discoverTopic ? all.filter((i) => i.cats.includes(discoverTopic)) : all;
+    const isNew = (i: Item) => i.opened === 0 && !seenRef.current.has(i.id);
+    const rank = (arr: Item[]) => {
+      const s = shuffled(arr, seed);
+      if (igSignedIn) return [...s.filter((i) => i.play !== 3), ...s.filter((i) => i.play === 3)];
+      return [...s.filter((i) => i.play < 2), ...s.filter((i) => i.play === 2), ...s.filter((i) => i.play === 3)];
+    };
+    const fresh = rank(base.filter(isNew));
+    const old = rank(base.filter((i) => !isNew(i)));
+    // "Did you know?" lives on Home only; the feed is just reels.
+    return [...fresh, ...old].map((it) => ({ key: `r${it.id}`, id: it.id }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discoverTopic, seed, igSignedIn]);
+  const [pages, setPages] = useState(initial);
+  useEffect(() => setPages(initial), [initial]);
+  // Deleted reels drop out, so the next one slides straight into place (no blank page).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const live = useMemo(() => pages.filter((p) => byId(p.id)), [pages, items]);
+  // The reel now on screen counts as seen even if it slid in without a swipe.
+  useEffect(() => {
+    const p = live[index];
+    if (p) markSeen(p.id);
+  }, [live, index, markSeen]);
+  // Into Recently watched once it has been on screen (and playing) for a few seconds.
+  const curId = live[index]?.id;
+  useEffect(() => {
+    if (curId == null || tab !== 'discover' || detailId != null) return;
+    const tm = setTimeout(() => watched(curId), 3000);
+    return () => clearTimeout(tm);
+  }, [curId, tab, detailId, watched]);
+
+  const counts = useMemo(() => topicCounts(items), [items]);
+  const topics = useMemo(() => ALL_TOPICS.filter((x) => counts[x.id] && x.id !== 'other').sort((a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0)), [counts]);
+  const lovedN = useMemo(() => items.filter((i) => i.fav).length, [items]);
+  const left = useMemo(() => (discoverTopic && discoverTopic !== 'loved' ? items.filter((i) => i.cats.includes(discoverTopic)) : items).filter((i) => !explored(i)).length, [items, discoverTopic, explored]);
+
+  const onViewable = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    const v = viewableItems[0] as (ListViewToken & { item?: Page }) | undefined;
+    if (!v?.item) return;
+    markSeen(v.item.id);
+    setIndex(v.index ?? 0);
+  }).current;
+
+  const pick = (id: string | null) => {
+    setDiscoverTopic(id);
+    setSeed(String(Date.now()));
+    setIndex(0);
+  };
+
+  // Follow your curiosity: put up to 5 related reels right after this one.
+  const moreLike = useCallback(
+    (it: Item, at: number, key: string) => {
+      const upcoming = new Set(live.slice(at + 1, at + 30).map((p) => p.id));
+      const rel = related(it, itemsRef.current, 12)
+        .filter((r) => !upcoming.has(r.id))
+        .slice(0, 5);
+      if (!rel.length) return showToast('Nothing else quite like this one');
+      const stamp = Date.now();
+      const add = rel.map((r) => ({ key: `m${r.id}-${stamp}`, id: r.id, why: displayTitle(it) }));
+      setPages((ps) => {
+        const k = ps.findIndex((p) => p.key === key);
+        return [...ps.slice(0, k + 1), ...add, ...ps.slice(k + 1)];
+      });
+      showToast(`${rel.length} more like this, up next ↓`);
+      setTimeout(() => listRef.current?.scrollToIndex({ index: at + 1, animated: true }), 450);
+    },
+    [live, showToast],
+  );
+
+  const render = useCallback(
+    ({ item: p, index: i }: { item: Page; index: number }) => {
+      const it = byId(p.id);
+      if (!it || !pageH) return <View style={{ height: pageH }} />;
+      const top = insets.top + HEADER;
+      return (
+        <ReelPage
+          it={it}
+          h={pageH}
+          w={width}
+          top={top}
+          active={i === index && detailId == null && tab === 'discover'}
+          signedIn={igSignedIn}
+          first={i === 0}
+          why={p.why}
+          onDetails={() => openDetail(it.id)}
+          onFav={() => toggleFav(it.id)}
+          onMore={() => moreLike(it, i, p.key)}
+          onDelete={() => setDel(it)}
+          onAsk={() => setAskId(it.id)}
+          onTopic={() => {
+            setTab('topics');
+            openTopic(it.cats[0] ?? 'other');
+          }}
+        />
+      );
+    },
+    // items in deps: re-render pages when a cover or heart changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pageH, width, insets.top, items, index, moreLike, detailId, igSignedIn, tab],
+  );
+
+  return (
+    <View style={{ flex: 1 }} onLayout={(e) => {
+        // A hidden tab reports zero height; keep the last real one so the feed isn't rebuilt.
+        const h = Math.round(e.nativeEvent.layout.height);
+        if (h > 0) setPageH(h);
+      }}>
+      {pageH ? (
+        <FlatList
+          ref={listRef}
+          key={`${discoverTopic}-${seed}`}
+          data={live}
+          keyExtractor={(p) => p.key}
+          renderItem={render}
+          extraData={[items, index]}
+          pagingEnabled
+          scrollEnabled={!zoomLock}
+          decelerationRate="fast"
+          snapToInterval={pageH}
+          snapToAlignment="start"
+          disableIntervalMomentum
+          showsVerticalScrollIndicator={false}
+          getItemLayout={(_, i) => ({ length: pageH, offset: pageH * i, index: i })}
+          windowSize={3}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          removeClippedSubviews
+          onViewableItemsChanged={onViewable}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+          ListEmptyComponent={
+            <View style={{ height: pageH, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+              <Text style={{ fontFamily: F.semi, fontSize: 16, color: t.muted, textAlign: 'center' }}>
+                {discoverTopic === 'loved' ? 'Nothing loved yet.\nTap the ❤️ on any reel and it lands here.' : 'Nothing here yet.'}
+              </Text>
+            </View>
+          }
+        />
+      ) : null}
+
+      {/* Topic picker + progress, floating over the feed */}
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top + 8, paddingBottom: 8, backgroundColor: alpha(t.bg, 0.72), borderBottomWidth: 1, borderBottomColor: t.glassEdge }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 18 }}>
+          <Chip label="Everything" on={!discoverTopic} onPress={() => pick(null)} />
+          {lovedN ? <Chip emoji="❤️" label="Loved" count={lovedN} on={discoverTopic === 'loved'} onPress={() => pick('loved')} /> : null}
+          {topics.map((x) => (
+            <Chip key={x.id} emoji={x.emoji} label={x.name} on={discoverTopic === x.id} onPress={() => pick(x.id)} />
+          ))}
+        </ScrollView>
+        <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted, paddingHorizontal: 20, paddingTop: 6 }}>
+          {discoverTopic === 'loved'
+            ? `${lovedN} reel${lovedN === 1 ? '' : 's'} you loved, newest first`
+            : left
+              ? `${left.toLocaleString('en-IN')} still new${discoverTopic ? ` in ${topicById(discoverTopic).name}` : ''}`
+              : 'You have seen them all'}
+        </Text>
+      </View>
+
+      <AskSheet item={askId != null ? (byId(askId) ?? null) : null} onClose={() => setAskId(null)} />
+
+      {del ? (
+        <DeleteSheet
+          item={del}
+          visible
+          onCancel={() => setDel(null)}
+          onConfirm={() => {
+            const id = del.id;
+            setDel(null);
+            remove(id).catch(() => {});
+            showToast('Gone. Here comes the next one 👋');
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function ReelPage({
+  it,
+  h,
+  w,
+  top,
+  active,
+  signedIn,
+  first,
+  why,
+  onDetails,
+  onFav,
+  onMore,
+  onDelete,
+  onAsk,
+  onTopic,
+}: {
+  it: Item;
+  h: number;
+  w: number;
+  top: number;
+  active: boolean;
+  signedIn: boolean;
+  first: boolean;
+  why?: string;
+  onDetails: () => void;
+  onFav: () => boolean;
+  onMore: () => void;
+  onDelete: () => void;
+  onAsk: () => void;
+  onTopic: () => void;
+}) {
+  const t = useTheme();
+  const topic = topicById(it.cats[0] ?? 'other');
+  const INFO = 132; // title block under the player
+  const playerH = h - top - INFO - 10;
+  const canPlay = !!it.shortcode && it.kind !== 'link';
+  const isNew = it.opened === 0;
+  // Big heart that bursts over the video when you love a reel.
+  const burst = useRef(new Animated.Value(0)).current;
+  const love = () => {
+    if (!onFav()) return;
+    burst.setValue(0);
+    Animated.sequence([
+      Animated.spring(burst, { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }),
+      Animated.timing(burst, { toValue: 2, duration: 380, delay: 250, useNativeDriver: true }),
+    ]).start();
+  };
+  // Licensed-music reels don't play here: lead with what the caption says instead.
+  const licensed = it.play === 2 && !signedIn;
+  const excerpt = licensed ? factText(it.caption, 260) : '';
+
+  return (
+    <View style={{ height: h, paddingTop: top }}>
+      <View style={{ height: playerH, marginHorizontal: 12 }}>
+        {active && canPlay ? (
+          <Embed item={it} height={playerH} autoplay compact />
+        ) : (
+          <Pressable onPress={onDetails} style={{ height: playerH, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+            <Cover item={it} badge={false} rounded={0} style={{ height: playerH, aspectRatio: undefined, width: '100%' }} />
+            {licensed && excerpt ? (
+              <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: 18, paddingTop: 40, backgroundColor: 'rgba(0,0,0,0.6)' }}>
+                <Text numberOfLines={6} style={{ fontFamily: F.medium, fontSize: 16, lineHeight: 23, color: '#fff' }}>
+                  {excerpt}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        )}
+
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: playerH / 2 - 70,
+            alignItems: 'center',
+            opacity: burst.interpolate({ inputRange: [0, 0.2, 1, 2], outputRange: [0, 1, 1, 0] }),
+            transform: [{ scale: burst.interpolate({ inputRange: [0, 1, 2], outputRange: [0.3, 1, 1.5] }) }, { translateY: burst.interpolate({ inputRange: [0, 1, 2], outputRange: [20, 0, -40] }) }],
+          }}
+        >
+          <Icon name="heart" size={140} color="#ff3b5c" fill stroke={1.5} />
+        </Animated.View>
+
+        {/* Action rail */}
+        <View style={{ position: 'absolute', right: 10, bottom: 18, gap: 14, alignItems: 'center' }}>
+          <RailBtn icon="heart" label={it.fav ? 'Loved' : 'Love'} on={!!it.fav} onPress={love} />
+          <RailBtn icon="sparkles" label="Ask AI" onPress={onAsk} />
+          <RailBtn icon="layers" label="More like" onPress={onMore} />
+          <RailBtn icon="note" label="Details" onPress={onDetails} />
+          <RailBtn icon="trash" label="Delete" onPress={onDelete} />
+        </View>
+      </View>
+
+      <View style={{ height: INFO, paddingHorizontal: 18, paddingTop: 10, gap: 5 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable onPress={onTopic} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+            <Text style={{ fontSize: 12 }}>{topic.emoji}</Text>
+            <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.accent }}>{topic.name}</Text>
+          </Pressable>
+          {isNew ? <Text style={{ fontFamily: F.bold, fontSize: 11, letterSpacing: 0.6, color: t.ok }}>NEW TO YOU</Text> : null}
+          {licensed ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              <Icon name="music" size={12} color={t.muted} stroke={2.2} />
+              <Text style={{ fontFamily: F.semi, fontSize: 11, color: t.muted }}>licensed music</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text numberOfLines={2} style={{ fontFamily: F.heavy, fontSize: 18, lineHeight: 23, color: t.ink }}>
+          {displayTitle(it)}
+        </Text>
+        <Text numberOfLines={1} style={{ fontFamily: F.medium, fontSize: 13, color: t.muted }}>
+          {why ? `Because you liked “${why.slice(0, 28)}${why.length > 28 ? '…' : ''}”` : `${it.creator ? `@${it.creator} · ` : ''}saved ${agoTxt(it.savedAt)}`}
+        </Text>
+        {first ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+            <Icon name="up" size={14} color={t.muted} stroke={2.2} />
+            <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted }}>Swipe up for the next one</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Round button on the right edge of the player, with a pop when switched on. */
+function RailBtn({ icon, label, on, onPress }: { icon: IconName; label: string; on?: boolean; onPress: () => void }) {
+  const pop = useRef(new Animated.Value(1)).current;
+  const prev = useRef(on);
+  useEffect(() => {
+    if (on && !prev.current) {
+      pop.setValue(0.6);
+      Animated.spring(pop, { toValue: 1, friction: 3, tension: 180, useNativeDriver: true }).start();
+    }
+    prev.current = on;
+  }, [on, pop]);
+  return (
+    <Press onPress={onPress} scaleTo={0.85} label={label} style={{ alignItems: 'center', gap: 3 }}>
+      <Animated.View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(20,20,28,0.42)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center', transform: [{ scale: pop }] }}>
+        <Icon name={icon} size={24} color={on ? '#ff3b5c' : '#fff'} fill={on && icon === 'heart'} stroke={2.1} />
+      </Animated.View>
+      <Text style={{ fontFamily: F.semi, fontSize: 11, color: '#fff', textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 4 }}>{label}</Text>
+    </Press>
+  );
+}
+

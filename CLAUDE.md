@@ -16,7 +16,8 @@ How content gets in
 Share → Recollect (main path). User taps Instagram's share icon, picks Recollect. A transparent activity shows a 2-second "Saved ✓ · looks like Fitness" card, then disappears. No decision required. Optional: Change category, voice note.
 Bulk import (MVP onboarding). User requests Instagram's "Download your information" export (JSON, Saved, All time) and picks the zip in the app. Parse saved_collections.json (folder names → categories, items, save dates, creator) and saved_posts.json (all saves incl. unfiled). Folder names become starting categories; a reel in two folders gets both tags; deduplicate by reel URL so re-imports only add new items. The export file layout changes over time: parse defensively. Export has links but NO captions.
 Screenshot (later, opt-in). Needs photo-library permission; expect Play review friction.
-Not doing: hooking Instagram's Save button (impossible), logging in with the user's Instagram password or scraping behind login (violates terms), downloading or storing reel videos (copyright, Meta policy).
+Not doing: hooking Instagram's Save button (impossible), collecting or storing the user's Instagram password, scraping behind login (violates terms), downloading or storing reel videos (copyright, Meta policy).
+Playback exception (decided by the developer, 2026-12-11, personal use): the user may sign in to Instagram once on Instagram's own login page inside a WebView, so licensed-music reels play in the app instead of redirecting to Instagram. Recollect never sees or stores the password; the session cookie stays in the WebView. Use the signed-in session only to play the reel the user is watching (Instagram's own reel page); background reading (captions, covers) stays on the public embed. Nothing in the player ever opens the Instagram app.
 
 How sorting works (layers, cheapest first)
 Instagram folder name from the import (strongest signal).

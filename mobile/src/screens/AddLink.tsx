@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useStore } from '../store';
 import { F, useTheme } from '../theme';
-import { Btn, Eyebrow, H2 } from '../ui';
+import { Btn } from '../ui';
 import { parseShare } from '../instagram';
 
 export function AddLink({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -30,9 +30,8 @@ export function AddLink({ visible, onClose }: { visible: boolean; onClose: () =>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)' }]} onPress={onClose} />
         <View style={{ flex: 1, justifyContent: 'center', padding: 18 }} pointerEvents="box-none">
-          <View style={[st.box, { backgroundColor: t.bg, borderColor: t.line }]}>
-            <Eyebrow>Add by link</Eyebrow>
-            <H2>Paste a reel or post link</H2>
+          <View style={[st.box, { backgroundColor: t.surface, borderColor: t.line }]}>
+            <Text style={{ fontFamily: F.bold, fontSize: 18, color: t.ink }}>Paste a reel or post link</Text>
             <TextInput
               value={text}
               onChangeText={(v) => {
@@ -45,9 +44,9 @@ export function AddLink({ visible, onClose }: { visible: boolean; onClose: () =>
               placeholder="https://www.instagram.com/reel/…"
               placeholderTextColor={t.muted}
               onSubmitEditing={submit}
-              style={[st.input, { backgroundColor: t.surface, borderColor: t.line, color: t.ink }]}
+              style={[st.input, { backgroundColor: t.bg, borderColor: t.line, color: t.ink }]}
             />
-            {err ? <Text style={{ fontFamily: F.body, fontSize: 13, color: t.accent }}>{err}</Text> : null}
+            {err ? <Text style={{ fontFamily: F.regular, fontSize: 13, color: '#dc2626' }}>{err}</Text> : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Btn kind="ghost" label="Cancel" style={{ flex: 1 }} onPress={onClose} />
               <Btn label="Save" style={{ flex: 1 }} onPress={submit} disabled={!text.trim()} />
@@ -61,5 +60,5 @@ export function AddLink({ visible, onClose }: { visible: boolean; onClose: () =>
 
 const st = StyleSheet.create({
   box: { borderRadius: 24, borderWidth: 1, padding: 18, gap: 12 },
-  input: { height: 50, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, fontFamily: F.body, fontSize: 15 },
+  input: { height: 50, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, fontFamily: F.regular, fontSize: 15 },
 });

@@ -3,7 +3,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'flame' | 'play' | 'check' | 'x' | 'plus' | 'search' | 'home' | 'grid' | 'layers' | 'user'
   | 'clock' | 'back' | 'spark' | 'lock' | 'ext' | 'right' | 'skip' | 'trophy' | 'eye' | 'trash'
-  | 'link' | 'note' | 'inbox';
+  | 'link' | 'note' | 'inbox' | 'bulb' | 'shuffle' | 'gear' | 'download' | 'bookmark' | 'sun' | 'moon' | 'compass' | 'up'
+  | 'music' | 'heart' | 'replay' | 'calendar' | 'sparkles';
 
 type Props = { name: IconName; size?: number; color: string; fill?: boolean; stroke?: number };
 
@@ -28,6 +29,27 @@ function shapes(n: IconName, p: object) {
       return <Path {...p} d="M12 2.5c.8 3 4.5 5 4.5 9.5a4.5 4.5 0 0 1-9 0c0-1.7.8-3 1.8-4 .2 1.3.9 2 1.7 2.2C11 8.6 10.8 5.2 12 2.5Z" />;
     case 'play':
       return <Path {...p} d="M8 5v14l11-7z" />;
+    case 'music':
+      return (
+        <>
+          <Path {...p} d="M9 18V6l11-2v12" />
+          <Circle {...p} cx="6.5" cy="18" r="2.5" />
+          <Circle {...p} cx="17.5" cy="16" r="2.5" />
+        </>
+      );
+    case 'heart':
+      return <Path {...p} d="M12 20.5s-7.5-4.6-9.2-9.3C1.7 8 3.8 4.5 7.3 4.5c2 0 3.6 1.1 4.7 2.7 1.1-1.6 2.7-2.7 4.7-2.7 3.5 0 5.6 3.5 4.5 6.7-1.7 4.7-9.2 9.3-9.2 9.3Z" />;
+    case 'replay':
+      return <Path {...p} d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" />;
+    case 'calendar':
+      return (
+        <>
+          <Rect {...p} x="3.5" y="5" width="17" height="15" rx="3" />
+          <Path {...p} d="M3.5 10h17M8 3v4M16 3v4" />
+        </>
+      );
+    case 'sparkles':
+      return <Path {...p} d="M10 3.5l1.6 4.4L16 9.5l-4.4 1.6L10 15.5l-1.6-4.4L4 9.5l4.4-1.6zM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8z" />;
     case 'check':
       return <Path {...p} d="M5 12.5l4.5 4.5L19 7.5" />;
     case 'x':
@@ -116,6 +138,39 @@ function shapes(n: IconName, p: object) {
       return <Path {...p} d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />;
     case 'note':
       return <Path {...p} d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5" />;
+    case 'bulb':
+      return <Path {...p} d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" />;
+    case 'shuffle':
+      return <Path {...p} d="M16 4h4v4M4 20 20 4M20 16v4h-4M15 15l5 5M4 4l5 5" />;
+    case 'gear':
+      return (
+        <>
+          <Circle {...p} cx="12" cy="12" r="3" />
+          <Path {...p} d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
+        </>
+      );
+    case 'download':
+      return <Path {...p} d="M12 4v11M7 10l5 5 5-5M5 20h14" />;
+    case 'bookmark':
+      return <Path {...p} d="M6 3h12v18l-6-4.5L6 21z" />;
+    case 'sun':
+      return (
+        <>
+          <Circle {...p} cx="12" cy="12" r="4" />
+          <Path {...p} d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </>
+      );
+    case 'moon':
+      return <Path {...p} d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />;
+    case 'compass':
+      return (
+        <>
+          <Circle {...p} cx="12" cy="12" r="9" />
+          <Path {...p} d="M15.5 8.5l-2 5-5 2 2-5z" />
+        </>
+      );
+    case 'up':
+      return <Path {...p} d="M6 15l6-6 6 6" />;
     case 'inbox':
       return (
         <>

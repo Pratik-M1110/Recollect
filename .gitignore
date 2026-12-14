@@ -19,3 +19,9 @@ backend/.mvn/wrapper/maven-wrapper.jar
 
 # Claude Code runtime files
 .claude/*.lock
+
+# Local backups of the phone database (personal data)
+backup-*/
+
+# Native module build output
+mobile/modules/*/android/build/

@@ -1,58 +1,90 @@
-// Recollect: save Instagram reels in one tap, find them again by memory.
+// Recollect: save Instagram reels in one tap, find them again by what they were about.
+import { Freeze } from 'react-freeze';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, BackHandler, Easing, Pressable, ScrollView, StyleSheet, Text, useColorScheme, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import * as SystemUI from 'expo-system-ui';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShareIntent } from 'expo-share-intent';
 import { useFonts } from 'expo-font';
-import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
+import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesque';
 import { HankenGrotesk_400Regular, HankenGrotesk_500Medium, HankenGrotesk_600SemiBold, HankenGrotesk_700Bold } from '@expo-google-fonts/hanken-grotesk';
-import { DMMono_400Regular, DMMono_500Medium } from '@expo-google-fonts/dm-mono';
 
 import { StoreProvider, useStore, type Tab } from './src/store';
-import { F, useTheme } from './src/theme';
+import { F, ThemeProvider, themeFor, useTheme } from './src/theme';
 import { Icon, type IconName } from './src/icons';
+import { Aurora, GradientFill } from './src/ui';
 import { parseShare } from './src/instagram';
-import { Enricher } from './src/embed';
-import { Today } from './src/screens/Today';
-import { Library } from './src/screens/Library';
+import { Enricher, IgLogin, useZooming } from './src/embed';
+import { Home } from './src/screens/Home';
+import { Topics } from './src/screens/Topics';
+import { Discover } from './src/screens/Discover';
 import { Search } from './src/screens/Search';
-import { Sort } from './src/screens/Sort';
-import { You } from './src/screens/You';
 import { Detail } from './src/screens/Detail';
 import { SaveSheet } from './src/screens/SaveSheet';
 import { AddLink } from './src/screens/AddLink';
 import { ImportScreen } from './src/screens/Import';
+import { Journal } from './src/screens/Journal';
+import { History } from './src/screens/History';
 
 export default function App() {
   const [fontsLoaded] = useFonts({
     BricolageGrotesque_700Bold,
-    BricolageGrotesque_800ExtraBold,
     HankenGrotesk_400Regular,
     HankenGrotesk_500Medium,
     HankenGrotesk_600SemiBold,
     HankenGrotesk_700Bold,
-    DMMono_400Regular,
-    DMMono_500Medium,
   });
   return (
     <SafeAreaProvider>
       <StoreProvider>
-        <Shell fontsLoaded={fontsLoaded} />
+        <Themed>
+          <Shell fontsLoaded={fontsLoaded} />
+        </Themed>
       </StoreProvider>
     </SafeAreaProvider>
   );
 }
 
+/** Light, dark, or the phone's setting (store.themeMode). */
+function Themed({ children }: { children: React.ReactNode }) {
+  const { themeMode } = useStore();
+  const system = useColorScheme();
+  const theme = themeFor(themeMode, system);
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(theme.bg).catch(() => {});
+  }, [theme.bg]);
+  return <ThemeProvider value={theme}>{children}</ThemeProvider>;
+}
+
 function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const store = useStore();
-  const { ready, tab, setTab, detailId, closeDetail, sheet, setSheet, save, showToast } = store;
+  const { ready, tab, setTab, detailId, closeDetail, sheet, setSheet, save, showToast, topicOpen, openTopic, addOpen, setAddOpen } = useStore();
   const { hasShareIntent, shareIntent, resetShareIntent, error } = useShareIntent();
-  const [adding, setAdding] = useState(false);
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  const homeRef = useRef<ScrollViewInstance>(null);
+  const { height: winH } = useWindowDimensions();
+  const [playerAway, setPlayerAway] = useState(false);
+  const searchRef = useRef<ScrollViewInstance>(null);
+  const topicsRef = useRef<ScrollViewInstance>(null);
+  // Tabs are built once, on first visit, then kept alive (frozen while hidden), so switching is instant.
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set<Tab>(['home']));
+  useEffect(() => {
+    setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab)));
+  }, [tab]);
+  // Build Discover quietly a moment after start, so even the first tap on it is quick.
+  useEffect(() => {
+    if (!ready) return;
+    const id = setTimeout(() => setVisited((v) => (v.has('discover') ? v : new Set(v).add('discover'))), 1500);
+    return () => clearTimeout(id);
+  }, [ready]);
+  // Tapping the tab you're already on scrolls it back to the top.
+  const reselect = useCallback((k: Tab) => {
+    const ref = k === 'home' ? homeRef : k === 'search' ? searchRef : k === 'topics' ? topicsRef : null;
+    ref?.current?.scrollTo({ y: 0, animated: true });
+  }, []);
   const detailScrollRef = useRef<ScrollViewInstance>(null);
+  const zoomLock = useZooming();
 
   // Incoming share from Instagram → save immediately, then show the save card.
   useEffect(() => {
@@ -62,7 +94,7 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
       const parsed = parseShare(shareIntent.text, shareIntent.webUrl);
       resetShareIntent();
       if (!parsed) {
-        showToast('Nothing to save in that share. Share a reel or post link.', 'clock');
+        showToast('Nothing to save in that share. Share a reel or post link.');
         return;
       }
       const { item, existed } = await save(parsed, 'share');
@@ -76,107 +108,152 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
     if (error) console.warn('share intent error', error);
   }, [error]);
 
-  // Android back button: close layers first, then go to Today, then leave.
+  // Android back button: close layers first, then go Home, then leave.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (sheet) {
-        setSheet(null);
-        return true;
-      }
-      if (detailId != null) {
-        closeDetail();
-        return true;
-      }
-      if (tab !== 'today') {
-        setTab('today');
-        return true;
-      }
+      if (sheet) return setSheet(null), true;
+      if (detailId != null) return closeDetail(), true;
+      if (tab === 'topics' && topicOpen) return openTopic(null), true;
+      if (tab !== 'home') return setTab('home'), true;
       return false;
     });
     return () => sub.remove();
-  }, [sheet, detailId, tab, setSheet, closeDetail, setTab]);
+  }, [sheet, detailId, tab, topicOpen, setSheet, closeDetail, setTab, openTopic]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [tab]);
+    topicsRef.current?.scrollTo({ y: 0, animated: false });
+  }, [topicOpen]);
   useEffect(() => {
     detailScrollRef.current?.scrollTo({ y: 0, animated: false });
+    setPlayerAway(false);
   }, [detailId]);
 
   if (!fontsLoaded || !ready) {
     return (
-      <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
         <ActivityIndicator color={t.accent} />
+        <Text style={{ color: t.muted }}>Sorting your saves…</Text>
       </View>
     );
   }
 
-  const content = { paddingTop: insets.top + 14, paddingHorizontal: 18, paddingBottom: 120 + insets.bottom };
+  const content = { paddingTop: insets.top + 12, paddingHorizontal: 18, paddingBottom: 110 + insets.bottom };
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <StatusBar style={t.dark ? 'light' : 'dark'} />
-      <ScrollView ref={scrollRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        {tab === 'today' && <Today onAdd={() => setAdding(true)} />}
-        {tab === 'library' && <Library />}
-        {tab === 'search' && <Search />}
-        {tab === 'sort' && <Sort />}
-        {tab === 'you' && <You />}
-      </ScrollView>
+      <Aurora />
+      <StatusBar style="light" />
+      <Pane on={tab === 'home'}>
+        <ScrollView ref={homeRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Home />
+        </ScrollView>
+      </Pane>
+      {visited.has('discover') ? (
+        <Pane on={tab === 'discover'} style={{ bottom: TAB_H + TAB_GAP + Math.max(insets.bottom, 8) }}>
+          <Discover />
+        </Pane>
+      ) : null}
+      {visited.has('search') ? (
+        <Pane on={tab === 'search'}>
+          <ScrollView ref={searchRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Search />
+          </ScrollView>
+        </Pane>
+      ) : null}
+      {visited.has('topics') ? (
+        <Pane on={tab === 'topics'}>
+          <ScrollView ref={topicsRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <FadeIn key={topicOpen ?? 'list'}>
+              <Topics />
+            </FadeIn>
+          </ScrollView>
+        </Pane>
+      ) : null}
 
-      <TabBar />
+      <TabBar onReselect={reselect} />
+      {/* keep scrolled content from running under the clock and status icons */}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: t.bg }} />
 
       {detailId != null ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: t.bg }]}>
-          <ScrollView ref={detailScrollRef} contentContainerStyle={{ ...content, paddingBottom: 40 + insets.bottom }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <Detail id={detailId} />
+        <SlideIn key={detailId} style={[StyleSheet.absoluteFill, { backgroundColor: t.bg }]}>
+          <Aurora />
+          <ScrollView
+            ref={detailScrollRef}
+            scrollEnabled={!zoomLock}
+            contentContainerStyle={{ ...content, paddingBottom: 40 + insets.bottom }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={100}
+            onScroll={(e) => {
+              // Same player height as Detail uses; pause once more than half of it is off screen.
+              const playerH = Math.max(380, Math.min(620, winH * 0.64));
+              const away = e.nativeEvent.contentOffset.y > 70 + playerH * 0.55;
+              if (away !== playerAway) setPlayerAway(away);
+            }}
+          >
+            <Detail id={detailId} playerAway={playerAway} />
           </ScrollView>
-        </View>
+          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: t.bg }} />
+        </SlideIn>
       ) : null}
 
       <SaveSheet />
       <Toast />
-      <AddLink visible={adding} onClose={() => setAdding(false)} />
+      <AddLink visible={addOpen} onClose={() => setAddOpen(false)} />
       <ImportScreen />
+      <Journal />
+      <History />
       <Enricher />
+      <IgLogin />
     </View>
   );
 }
 
-function TabBar() {
+/**
+ * One tab's screen. Hidden tabs stay mounted (keeping scroll position and state) but are frozen,
+ * so they don't re-render in the background. Freezing waits one render after hiding, so the
+ * screen first sees it's hidden (Discover stops its player then).
+ */
+function Pane({ on, children, style }: { on: boolean; children: React.ReactNode; style?: object }) {
+  const [frozen, setFrozen] = useState(false);
+  useEffect(() => {
+    if (on) setFrozen(false);
+    else {
+      const id = setTimeout(() => setFrozen(true), 50);
+      return () => clearTimeout(id);
+    }
+  }, [on]);
+  return (
+    // Hidden tabs are parked off-screen (not display:none) so they keep their real size and
+    // Discover can lay out its first reel before you ever open it.
+    <View pointerEvents={on ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, style, on ? null : { transform: [{ translateX: 100000 }] }]}>
+      <Freeze freeze={!on && frozen}>{children}</Freeze>
+    </View>
+  );
+}
+
+function TabBar({ onReselect }: { onReselect: (k: Tab) => void }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { tab, setTab, items } = useStore();
-  const inbox = items.filter((i) => !i.sorted).length;
+  const { tab, setTab } = useStore();
   const tabs: [Tab, string, IconName][] = [
-    ['today', 'Today', 'home'],
-    ['library', 'Library', 'grid'],
-    ['search', '', 'search'],
-    ['sort', 'Sort', 'layers'],
-    ['you', 'You', 'user'],
+    ['home', 'Home', 'home'],
+    ['discover', 'Discover', 'compass'],
+    ['search', 'Search', 'search'],
+    ['topics', 'Topics', 'grid'],
   ];
   return (
-    <View style={[st.tabbar, { backgroundColor: t.bg, borderTopColor: t.line, paddingBottom: Math.max(insets.bottom, 10) }]}>
+    // Solid bar flush with the bottom edge; the active tab is white with a short accent line above it.
+    <View style={[st.tabbar, { height: TAB_H + TAB_GAP + Math.max(insets.bottom, 8), paddingBottom: TAB_GAP + Math.max(insets.bottom, 8), backgroundColor: t.glassStrong, borderTopColor: t.glassLine }]}>
       {tabs.map(([k, label, icon]) => {
         const on = tab === k;
-        if (k === 'search') {
-          return (
-            <Pressable key={k} onPress={() => setTab(k)} style={st.tab} accessibilityLabel="Search">
-              <View style={[st.mid, { backgroundColor: on ? t.ink : t.accent, borderColor: t.bg, shadowColor: t.accent }]}>
-                <Icon name={icon} color={on ? t.bg : t.onAccent} stroke={2.2} />
-              </View>
-            </Pressable>
-          );
-        }
         return (
-          <Pressable key={k} onPress={() => setTab(k)} style={st.tab}>
-            <Icon name={icon} color={on ? t.accent : t.muted} />
-            <Text style={{ fontFamily: F.bodySemi, fontSize: 10.5, color: on ? t.accent : t.muted }}>{label}</Text>
-            {k === 'sort' && inbox > 0 ? (
-              <View style={[st.badge, { backgroundColor: t.accent }]}>
-                <Text style={{ fontFamily: F.mono, fontSize: 10, color: t.onAccent }}>{inbox > 99 ? '99+' : inbox}</Text>
-              </View>
-            ) : null}
+          <Pressable key={k} onPressIn={() => (on ? onReselect(k) : setTab(k))} style={st.tab} accessibilityLabel={label}>
+            <View style={{ position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2, overflow: 'hidden', opacity: on ? 1 : 0 }}>
+              <GradientFill id={`tab-${k}`} from={t.accent} to={t.accent2} />
+            </View>
+            <Icon name={icon} color={on ? '#fff' : t.muted} stroke={on ? 2.3 : 1.8} />
+            <Text style={{ fontFamily: on ? F.bold : F.medium, fontSize: 11.5, color: on ? '#fff' : t.muted }}>{label}</Text>
           </Pressable>
         );
       })}
@@ -191,8 +268,8 @@ function Toast() {
   const anim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!toast) return;
-    Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-    const h = setTimeout(() => Animated.timing(anim, { toValue: 0, duration: 220, useNativeDriver: true }).start(), 2600);
+    Animated.timing(anim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    const h = setTimeout(() => Animated.timing(anim, { toValue: 0, duration: 200, useNativeDriver: true }).start(), 2400);
     return () => clearTimeout(h);
   }, [toast, anim]);
   if (!toast) return null;
@@ -201,24 +278,38 @@ function Toast() {
       pointerEvents="none"
       style={[
         st.toast,
-        {
-          bottom: 100 + insets.bottom,
-          backgroundColor: t.ink,
-          opacity: anim,
-          transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
-        },
+        { bottom: TAB_H + TAB_GAP + 14 + Math.max(insets.bottom, 8), backgroundColor: t.dark ? 'rgba(30,41,59,0.92)' : 'rgba(15,23,42,0.9)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', opacity: anim, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] },
       ]}
     >
-      <Icon name={toast.icon} color={t.accent} />
-      <Text style={{ flex: 1, fontFamily: F.bodySemi, fontSize: 14, color: t.bg }}>{toast.msg}</Text>
+      <Icon name="check" color="#93c5fd" />
+      <Text style={{ flex: 1, fontFamily: F.semi, fontSize: 14, color: '#fff' }}>{toast.msg}</Text>
     </Animated.View>
   );
 }
 
+const TAB_H = 60; // tab bar height above the bottom padding
+const TAB_GAP = 4; // extra padding under the tab icons, above the safe-area inset
+
 const st = StyleSheet.create({
-  tabbar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 6 },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, height: 56 },
-  mid: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginTop: -24, borderWidth: 4, elevation: 6 },
-  badge: { position: 'absolute', top: 2, left: '55%', minWidth: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  toast: { position: 'absolute', left: 16, right: 16, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10, alignItems: 'center' },
+  tabbar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', borderTopWidth: 1, paddingHorizontal: 4 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  toast: { position: 'absolute', left: 16, right: 16, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 10, alignItems: 'center' },
 });
+
+/** Content that fades and rises in slightly when a tab opens (native-driven, so it stays smooth). */
+function FadeIn({ children, style }: { children: React.ReactNode; style?: object }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 130, useNativeDriver: true }).start();
+  }, [v]);
+  return <Animated.View style={[style, { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }] }]}>{children}</Animated.View>;
+}
+
+/** A reel page slides in from the right, like opening a page in any app. */
+function SlideIn({ children, style }: { children: React.ReactNode; style?: object }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 170, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [v]);
+  return <Animated.View style={[style, { opacity: v.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }), transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [60, 0] }) }] }]}>{children}</Animated.View>;
+}

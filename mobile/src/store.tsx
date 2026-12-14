@@ -1,50 +1,78 @@
-// App state: items + activity in memory, persisted through db.ts.
+// App state in one React context: reels in memory, SQLite as the durable copy.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import * as Haptics from 'expo-haptics';
 import * as db from './db';
-import type { ImportEntry, ImportStats, Item, ItemPatch } from './db';
-import type { Cat } from './theme';
+import type { ImportEntry, ImportStats, Item, ItemPatch, Note } from './db';
+import { DEFAULT_MODEL } from './claude';
 import type { ParsedShare } from './instagram';
-import { catName, DRAWS_PER_DAY, guessFor, isAutoFiled, pickDraw, streakInfo, type DrawState, type StreakInfo } from './logic';
+import { assignTopics, TOPIC_RULES_VERSION } from './topics';
+import type { ThemeMode } from './theme';
 
-export type Tab = 'today' | 'library' | 'search' | 'sort' | 'you';
+export type Tab = 'home' | 'discover' | 'search' | 'topics';
 
 export type SaveSheet = { itemId: number; existed: boolean; fromShare: boolean };
 
-type Toast = { msg: string; icon: 'check' | 'flame' | 'clock' | 'ext'; at: number } | null;
+type Toast = { msg: string; at: number } | null;
+export type Watch = { id: number; at: number };
+const HISTORY_MAX = 500;
 
 type Store = {
   ready: boolean;
   items: Item[];
   byId: (id: number) => Item | undefined;
-  streak: StreakInfo;
-  draw: DrawState | null;
   tab: Tab;
   setTab: (t: Tab) => void;
   detailId: number | null;
   openDetail: (id: number) => void;
   closeDetail: () => void;
+  topicOpen: string | null;
+  openTopic: (id: string | null) => void;
   sheet: SaveSheet | null;
   setSheet: (s: SaveSheet | null) => void;
   toast: Toast;
-  showToast: (msg: string, icon?: NonNullable<Toast>['icon']) => void;
+  showToast: (msg: string) => void;
   save: (p: ParsedShare, source: string) => Promise<{ item: Item; existed: boolean }>;
   update: (id: number, patch: ItemPatch) => Promise<void>;
+  setTopics: (id: number, cats: string[]) => Promise<void>;
   remove: (id: number) => Promise<void>;
-  revisit: (id: number) => Promise<void>;
-  revealDraw: () => Promise<void>;
-  advanceDraw: () => Promise<void>;
+  /** Heart / un-heart a reel. Returns true when it became a favourite. */
+  toggleFav: (id: number) => boolean;
   searchQ: string;
   setSearchQ: (q: string) => void;
-  cats: Cat[];
-  catById: (id: string | undefined) => Cat | undefined;
-  catLabel: (id: string | undefined) => string;
-  addCategory: (name: string) => Promise<string>;
-  renameCategory: (id: string, name: string) => Promise<void>;
-  deleteCategory: (id: string) => Promise<void>;
   importSaves: (entries: ImportEntry[]) => Promise<ImportStats>;
   importOpen: boolean;
   setImportOpen: (v: boolean) => void;
+  themeMode: ThemeMode;
+  setThemeMode: (m: ThemeMode) => void;
+  /** Reels you've come across in Discover (or opened). */
+  seen: Set<number>;
+  markSeen: (id: number) => void;
+  explored: (it: Item) => boolean;
+  discoverTopic: string | null;
+  setDiscoverTopic: (id: string | null) => void;
+  addOpen: boolean;
+  setAddOpen: (v: boolean) => void;
+  /** You signed in to Instagram inside Recollect, so licensed-music reels can play here. */
+  igSignedIn: boolean;
+  setIgSignedIn: (v: boolean) => void;
+  igLoginOpen: boolean;
+  setIgLoginOpen: (v: boolean) => void;
+  /** What you learned, newest first. Notes stay after their reel is deleted. */
+  notes: Note[];
+  addNote: (it: Item, body: string, source: 'me' | 'claude') => Promise<void>;
+  removeNote: (id: number) => Promise<void>;
+  /** 0 = just a save, 1 = learning it, 2 = absorbed. */
+  setLearn: (id: number, learn: number) => void;
+  claudeModel: string;
+  setClaudeModel: (m: string) => void;
+  journalOpen: boolean;
+  setJournalOpen: (v: boolean) => void;
+  /** Recently watched, newest first (one entry per reel). Kept on the phone only. */
+  history: Watch[];
+  watched: (id: number) => void;
+  forgetWatched: (id: number) => void;
+  clearHistory: () => void;
+  historyOpen: boolean;
+  setHistoryOpen: (v: boolean) => void;
 };
 
 const Ctx = createContext<Store | null>(null);
@@ -58,59 +86,73 @@ export function useStore(): Store {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
-  const [activity, setActivity] = useState<Record<string, number>>({});
-  const [draw, setDraw] = useState<DrawState | null>(null);
-  const [tab, setTab] = useState<Tab>('today');
+  const [tab, setTabState] = useState<Tab>('home');
   const [detailId, setDetailId] = useState<number | null>(null);
+  const [topicOpen, setTopicOpen] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SaveSheet | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [searchQ, setSearchQ] = useState('');
-  const [cats, setCats] = useState<Cat[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
+  const [seen, setSeen] = useState<Set<number>>(new Set());
+  const [discoverTopic, setDiscoverTopic] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [igSignedIn, setIgSignedInState] = useState(false);
+  const [igLoginOpen, setIgLoginOpen] = useState(false);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [claudeModel, setClaudeModelState] = useState(DEFAULT_MODEL);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [history, setHistory] = useState<Watch[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const histSave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seenSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
   const reload = useCallback(async () => {
-    const [it, act, cs] = await Promise.all([db.loadItems(), db.loadActivity(), db.loadCategories()]);
+    const it = await db.loadItems();
     setItems(it);
-    setActivity(act);
-    setCats(cs);
     return it;
   }, []);
 
-  const ensureDraw = useCallback(async (all: Item[]) => {
-    const day = db.dayKey();
-    let d = await db.kvGet<DrawState | null>('draw', null);
-    if (!d || d.day !== day) {
-      d = { day, ids: pickDraw(all, day), used: 0, revealed: false };
-      await db.kvSet('draw', d);
-    }
-    setDraw(d);
-  }, []);
+  /** Gives every reel you haven't sorted yourself a topic (topics.ts). Only changed reels are written. */
+  const retopic = useCallback(
+    async (all: Item[]) => {
+      const changes = assignTopics(all);
+      if (!changes.length) return all;
+      await db.setTopicsMany(changes);
+      return reload();
+    },
+    [reload],
+  );
 
   useEffect(() => {
     (async () => {
       await db.initDb();
       let it = await reload();
-      // Re-check auto-filed saves with the current rules; never touch your own or Instagram-folder filings.
-      const cs = await db.loadCategories();
-      let changed = false;
-      for (const item of it) {
-        if (!isAutoFiled(item.filedBy)) continue;
-        const g = guessFor({ ...item, cats: [], filedBy: '' }, it, cs);
-        if (g && (g.cat !== item.cats[0] || g.why !== item.filedBy)) {
-          await db.updateItem(item.id, { cats: [g.cat], filedBy: g.why, sorted: true });
-          changed = true;
-        }
+      setThemeModeState(await db.kvGet<ThemeMode>('theme', 'system'));
+      setSeen(new Set(await db.kvGet<number[]>('seen', [])));
+      setIgSignedInState(await db.kvGet<boolean>('ig-signed-in', false));
+      setNotes(await db.loadNotes());
+      // First run with history: start it from the reels you've already opened.
+      let h = await db.kvGet<Watch[] | null>('history', null);
+      if (!h) h = it.filter((i) => i.lastOpened).sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0)).slice(0, HISTORY_MAX).map((i) => ({ id: i.id, at: i.lastOpened ?? 0 }));
+      setHistory(h);
+      setClaudeModelState(await db.kvGet<string>('claude-model', DEFAULT_MODEL));
+      const version = await db.kvGet<number>('topic-rules', 0);
+      if (version !== TOPIC_RULES_VERSION || it.some((i) => !i.cats.length)) {
+        it = await retopic(it);
+        await db.kvSet('topic-rules', TOPIC_RULES_VERSION);
       }
-      if (changed) it = await reload();
-      await ensureDraw(it);
       setReady(true);
     })().catch((e) => console.error('init failed', e));
-  }, [reload, ensureDraw]);
+  }, [reload, retopic]);
 
-  const showToast = useCallback((msg: string, icon: NonNullable<Toast>['icon'] = 'check') => {
-    setToast({ msg, icon, at: Date.now() });
+  const showToast = useCallback((msg: string) => setToast({ msg, at: Date.now() }), []);
+
+  const setTab = useCallback((t: Tab) => {
+    setTabState(t);
+    if (t !== 'topics') setTopicOpen(null);
   }, []);
 
   const save = useCallback(
@@ -118,140 +160,202 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const existing = await db.findByKey(p.key);
       if (existing) return { item: existing, existed: true };
       const item = await db.insertItem({ ...p, source });
+      await db.setTopicsMany([{ id: item.id, cats: ['other'], filedBy: '' }]);
       await reload();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      return { item, existed: false };
+      return { item: { ...item, cats: ['other'] }, existed: false };
     },
     [reload],
   );
 
-  const update = useCallback(
-    async (id: number, patch: ItemPatch) => {
-      // optimistic
-      setItems((cur) => cur.map((i) => (i.id === id ? { ...i, ...patch, creator: patch.creator !== undefined ? patch.creator.replace(/^@/, '') : i.creator } : i)));
-      await db.updateItem(id, patch);
-    },
-    [],
-  );
-
-  const remove = useCallback(
-    async (id: number) => {
-      await db.deleteItem(id);
-      setItems((cur) => cur.filter((i) => i.id !== id));
-    },
-    [],
-  );
-
-  const revisit = useCallback(
-    async (id: number) => {
-      const wasDoneToday = streakInfo(activity).doneToday;
-      await db.markOpened(id);
-      const act = await db.loadActivity();
-      setActivity(act);
-      setItems((cur) => cur.map((i) => (i.id === id ? { ...i, opened: i.opened + 1, lastOpened: Date.now() } : i)));
-      if (!wasDoneToday) {
-        const st = streakInfo(act);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        showToast(st.current > 1 ? `Day ${st.current}. Streak safe until midnight.` : 'Day 1. Your streak starts now.', 'flame');
-      }
-    },
-    [activity, showToast],
-  );
-
-  const revealDraw = useCallback(async () => {
-    if (!draw) return;
-    const d = { ...draw, revealed: true };
-    setDraw(d);
-    await db.kvSet('draw', d);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-  }, [draw]);
-
-  const advanceDraw = useCallback(async () => {
-    if (!draw) return;
-    const d = { ...draw, used: Math.min(DRAWS_PER_DAY, draw.used + 1), revealed: false };
-    setDraw(d);
-    await db.kvSet('draw', d);
-  }, [draw]);
-
-  const addCategory = useCallback(async (name: string) => {
-    const id = await db.ensureCategory(name);
-    setCats(await db.loadCategories());
-    return id;
+  const update = useCallback(async (id: number, patch: ItemPatch) => {
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+    await db.updateItem(id, patch);
   }, []);
 
-  const renameCategory = useCallback(async (id: string, name: string) => {
-    await db.renameCategory(id, name);
-    setCats(await db.loadCategories());
+  const setTopics = useCallback((id: number, cats: string[]) => update(id, { cats: cats.length ? cats : ['other'], filedBy: 'you' }), [update]);
+
+  const remove = useCallback(async (id: number) => {
+    setItems((prev) => prev.filter((i) => i.id !== id));
+    setDetailId(null);
+    await db.deleteItem(id);
   }, []);
 
-  const deleteCategory = useCallback(
-    async (id: string) => {
-      await db.deleteCategory(id);
-      await reload();
-    },
-    [reload],
-  );
+  const keepHistory = useCallback((next: Watch[]) => {
+    if (histSave.current) clearTimeout(histSave.current);
+    histSave.current = setTimeout(() => db.kvSet('history', next).catch(() => {}), 1200);
+    return next;
+  }, []);
+  const watched = useCallback((id: number) => {
+    setHistory((prev) => keepHistory([{ id, at: Date.now() }, ...prev.filter((w) => w.id !== id)].slice(0, HISTORY_MAX)));
+  }, [keepHistory]);
+  const forgetWatched = useCallback((id: number) => setHistory((prev) => keepHistory(prev.filter((w) => w.id !== id))), [keepHistory]);
+  const clearHistory = useCallback(() => setHistory(keepHistory([])), [keepHistory]);
+
+  const openDetail = useCallback((id: number) => {
+    setDetailId(id);
+    watched(id);
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, opened: i.opened + 1, lastOpened: Date.now() } : i)));
+    db.markOpened(id).catch(() => {});
+  }, [watched]);
 
   const importSaves = useCallback(
     async (entries: ImportEntry[]) => {
       const stats = await db.importEntries(entries);
-      const it = await reload();
-      // New draw so imported forgotten reels show up today.
-      const day = db.dayKey();
-      const d = { day, ids: pickDraw(it, day), used: 0, revealed: false };
-      await db.kvSet('draw', d);
-      setDraw(d);
+      await retopic(await reload());
       return stats;
     },
-    [reload],
+    [reload, retopic],
   );
 
-  const openDetail = useCallback(
-    (id: number) => {
-      setDetailId(id);
-      revisit(id).catch(() => {});
+  const setThemeMode = useCallback((m: ThemeMode) => {
+    setThemeModeState(m);
+    db.kvSet('theme', m).catch(() => {});
+  }, []);
+
+  const setIgSignedIn = useCallback((v: boolean) => {
+    setIgSignedInState(v);
+    db.kvSet('ig-signed-in', v).catch(() => {});
+  }, []);
+
+  // Notes are also copied into the reel's note field, so search finds them.
+  const syncNoteField = useCallback(
+    (key: string, all: Note[]) => {
+      const it = itemsRef.current.find((i) => i.key === key);
+      if (!it) return;
+      const text = all
+        .filter((n) => n.itemKey === key)
+        .map((n) => n.body)
+        .join('\n');
+      if (text !== it.note) update(it.id, { note: text }).catch(() => {});
     },
-    [revisit],
+    [update],
+  );
+
+  const addNote = useCallback(
+    async (it: Item, body: string, source: 'me' | 'claude') => {
+      const n = await db.addNote({ itemKey: it.key, title: it.title || it.caption.slice(0, 80), creator: it.creator, topic: it.cats[0] ?? 'other', url: it.url, body: body.trim(), source, at: Date.now() });
+      setNotes((prev) => {
+        const next = [n, ...prev];
+        syncNoteField(it.key, next);
+        return next;
+      });
+    },
+    [syncNoteField],
+  );
+
+  const removeNote = useCallback(
+    async (id: number) => {
+      await db.deleteNote(id);
+      setNotes((prev) => {
+        const gone = prev.find((n) => n.id === id);
+        const next = prev.filter((n) => n.id !== id);
+        if (gone) syncNoteField(gone.itemKey, next);
+        return next;
+      });
+    },
+    [syncNoteField],
+  );
+
+  const setLearn = useCallback(
+    (id: number, learn: number) => {
+      update(id, { learn, learnAt: Date.now() }).catch(() => {});
+    },
+    [update],
+  );
+
+  const setClaudeModel = useCallback((m: string) => {
+    setClaudeModelState(m);
+    db.kvSet('claude-model', m).catch(() => {});
+  }, []);
+
+  const markSeen = useCallback((id: number) => {
+    setSeen((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      if (seenSave.current) clearTimeout(seenSave.current);
+      seenSave.current = setTimeout(() => db.kvSet('seen', [...next]).catch(() => {}), 1500);
+      return next;
+    });
+  }, []);
+
+  const explored = useCallback((it: Item) => it.opened > 0 || seen.has(it.id), [seen]);
+
+  // Lookups by id happen on every render of every list: keep an index instead of scanning.
+  const indexRef = useRef<{ src: Item[]; map: Map<number, Item> }>({ src: [], map: new Map() });
+  const byId = useCallback((id: number) => {
+    const cur = itemsRef.current;
+    if (indexRef.current.src !== cur) indexRef.current = { src: cur, map: new Map(cur.map((i) => [i.id, i])) };
+    return indexRef.current.map.get(id);
+  }, []);
+
+  const toggleFav = useCallback(
+    (id: number) => {
+      const it = itemsRef.current.find((i) => i.id === id);
+      const on = !it?.fav;
+      update(id, { fav: on ? Date.now() : 0 }).catch(() => {});
+      return on;
+    },
+    [update],
   );
 
   const value = useMemo<Store>(
     () => ({
       ready,
       items,
-      byId: (id) => items.find((i) => i.id === id),
-      streak: streakInfo(activity),
-      draw,
+      byId,
       tab,
-      setTab: (t) => {
-        setDetailId(null);
-        setTab(t);
-      },
+      setTab,
       detailId,
       openDetail,
       closeDetail: () => setDetailId(null),
+      topicOpen,
+      openTopic: setTopicOpen,
       sheet,
       setSheet,
       toast,
       showToast,
       save,
       update,
+      setTopics,
       remove,
-      revisit,
-      revealDraw,
-      advanceDraw,
+      toggleFav,
       searchQ,
       setSearchQ,
-      cats,
-      catById: (id) => cats.find((c) => c.id === id),
-      catLabel: (id) => catName(cats, id),
-      addCategory,
-      renameCategory,
-      deleteCategory,
       importSaves,
       importOpen,
       setImportOpen,
+      themeMode,
+      setThemeMode,
+      seen,
+      markSeen,
+      explored,
+      discoverTopic,
+      setDiscoverTopic,
+      addOpen,
+      setAddOpen,
+      igSignedIn,
+      setIgSignedIn,
+      igLoginOpen,
+      setIgLoginOpen,
+      notes,
+      addNote,
+      removeNote,
+      setLearn,
+      claudeModel,
+      setClaudeModel,
+      journalOpen,
+      setJournalOpen,
+      history,
+      watched,
+      forgetWatched,
+      clearHistory,
+      historyOpen,
+      setHistoryOpen,
     }),
-    [ready, items, activity, draw, tab, detailId, openDetail, sheet, toast, showToast, save, update, remove, revisit, revealDraw, advanceDraw, searchQ, cats, addCategory, renameCategory, deleteCategory, importSaves, importOpen],
+    // byId reads a ref; items in deps keeps consumers fresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ready, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

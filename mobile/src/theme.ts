@@ -1,75 +1,82 @@
-// Visual language from the "Recollect Prototype" design: a darkroom feel —
-// film frames, frame numbers (№ 0012) and a red "safelight" accent.
-import { useColorScheme } from 'react-native';
+// Recollect is dark only: a bold editorial look with big cover images. LIGHT is kept only as the type shape.
+import { createContext, useContext } from 'react';
 
-/** A category is yours: the defaults below, your Instagram folder names, or ones you add. */
-export type Cat = { id: string; name: string; color: number; position: number };
-
-export const DEFAULT_CATS: Cat[] = [
-  { id: 'fit', name: 'Fitness', color: 0, position: 0 },
-  { id: 'food', name: 'Food', color: 1, position: 1 },
-  { id: 'code', name: 'Coding', color: 2, position: 2 },
-  { id: 'place', name: 'Places', color: 3, position: 3 },
-  { id: 'money', name: 'Money', color: 4, position: 4 },
-  { id: 'ideas', name: 'Ideas', color: 5, position: 5 },
-];
-
-const PALETTE_LIGHT = ['#c2417a', '#b7791f', '#3b6fd8', '#12877a', '#4c8a2b', '#7a4fd0', '#d4502a', '#0f7ea8', '#a33ea1', '#5f7d14', '#b0434f', '#2f6f62'];
-const PALETTE_DARK = ['#f06fa5', '#e8b04a', '#7aa2ff', '#3ccbb8', '#9ccc5a', '#b39bff', '#ff8a5c', '#4fc3f7', '#e07de0', '#c0dc5a', '#ff7f8c', '#6fd3be'];
-export const PALETTE_SIZE = PALETTE_LIGHT.length;
-
-const light = {
-  bg: '#f5f6f7',
-  surface: '#ffffff',
-  surface2: '#eceff1',
-  ink: '#14181c',
-  muted: '#58626a',
-  line: '#dce1e5',
-  accent: '#d7321a',
-  onAccent: '#ffffff',
-  gold: '#a8690c',
-  sealed: '#0e0f10',
-  ok: '#12877a',
-  palette: PALETTE_LIGHT,
-  unsorted: '#6b7680',
+const LIGHT = {
   dark: false,
+  bg: '#f6f7f9',
+  surface: '#ffffff',
+  surface2: '#eef1f5',
+  ink: '#0f172a',
+  ink2: '#334155',
+  muted: '#64748b',
+  line: '#e2e8f0',
+  accent: '#2563eb',
+  accentSoft: '#e8f0fe',
+  onAccent: '#ffffff',
+  ok: '#16a34a',
+  warm: 'rgba(255,240,205,0.78)', // "Did you know?" cards
+  warmInk: '#92400e',
+  soft: ['#e8f0fe', '#fde8ef', '#e6f6ee', '#fff1e0', '#efe9fd', '#e3f4f7', '#fdf3d8', '#ece9e4'],
+  // Glass: see-through surfaces over the soft colour glow behind every screen.
+  glass: 'rgba(255,255,255,0.66)',
+  glassStrong: '#ffffff',
+  glassLine: 'rgba(255,255,255,0.95)',
+  glassEdge: 'rgba(15,23,42,0.08)',
+  glow: ['#7aa7ff', '#c9a7ff', '#ffb3d1'],
+  accent2: '#7c4dff',
 };
 
-const dark: typeof light = {
-  bg: '#111315',
-  surface: '#1a1d20',
-  surface2: '#23272b',
-  ink: '#f1f3f4',
-  muted: '#98a2a9',
-  line: '#2b3034',
-  accent: '#ff6a47',
-  onAccent: '#1b0904',
-  gold: '#f2b84b',
-  sealed: '#0b0c0d',
-  ok: '#3ccbb8',
-  palette: PALETTE_DARK,
-  unsorted: '#8a949c',
+export type Theme = typeof LIGHT;
+
+// Bold dark editorial: near-black, solid surfaces, white type, one violet→pink accent.
+const DARK: Theme = {
   dark: true,
+  bg: '#050506',
+  surface: '#131316',
+  surface2: '#1d1d22',
+  ink: '#ffffff',
+  ink2: '#d6d6dc',
+  muted: '#8d8d97',
+  line: '#26262c',
+  accent: '#8b6cff',
+  accentSoft: '#1f1a3a',
+  onAccent: '#ffffff',
+  ok: '#3ddc84',
+  warm: '#1c1710',
+  warmInk: '#ffc24b',
+  soft: ['#1f1a3a', '#2a1422', '#11281d', '#2a1d0e', '#1a1f33', '#0f2730', '#29230e', '#221f1c'],
+  // "glass" is now a solid card surface with a hairline edge (kept as names so every screen follows).
+  glass: '#131316',
+  glassStrong: '#0b0b0d',
+  glassLine: 'rgba(255,255,255,0.07)',
+  glassEdge: 'rgba(255,255,255,0.07)',
+  glow: ['#8b6cff', '#ff5c93', '#ffb547'],
+  accent2: '#ff5c93',
 };
 
-export type Theme = typeof light;
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+/** The app is dark only now; the old setting is ignored. */
+export function themeFor(_mode: ThemeMode, _system: 'light' | 'dark' | null | undefined): Theme {
+  return DARK;
+}
+
+const ThemeCtx = createContext<Theme>(DARK);
+export const ThemeProvider = ThemeCtx.Provider;
 
 export function useTheme(): Theme {
-  return useColorScheme() === 'dark' ? dark : light;
+  return useContext(ThemeCtx);
 }
 
 export const F = {
-  display: 'BricolageGrotesque_800ExtraBold',
-  displayBold: 'BricolageGrotesque_700Bold',
-  body: 'HankenGrotesk_400Regular',
-  bodyMed: 'HankenGrotesk_500Medium',
-  bodySemi: 'HankenGrotesk_600SemiBold',
-  bodyBold: 'HankenGrotesk_700Bold',
-  mono: 'DMMono_400Regular',
-  monoMed: 'DMMono_500Medium',
+  regular: 'HankenGrotesk_400Regular',
+  medium: 'HankenGrotesk_500Medium',
+  semi: 'HankenGrotesk_600SemiBold',
+  bold: 'HankenGrotesk_700Bold',
+  heavy: 'BricolageGrotesque_700Bold',
 };
 
-/** Hex colour with alpha, e.g. alpha('#d7321a', 0.15). */
+/** Hex colour with alpha, e.g. alpha('#2563eb', 0.15). */
 export function alpha(hex: string, a: number): string {
   const n = Math.round(Math.max(0, Math.min(1, a)) * 255)
     .toString(16)
@@ -77,6 +84,9 @@ export function alpha(hex: string, a: number): string {
   return hex + n;
 }
 
-export function paletteColor(t: Theme, colorIndex: number | undefined | null): string {
-  return colorIndex == null ? t.unsorted : t.palette[((colorIndex % PALETTE_SIZE) + PALETTE_SIZE) % PALETTE_SIZE];
+/** Soft background per topic for covers that haven't loaded yet. */
+export function softFor(t: Theme, key: string): string {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+  return t.soft[Math.abs(h) % t.soft.length];
 }

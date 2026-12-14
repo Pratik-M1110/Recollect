@@ -2,9 +2,11 @@
 // Files we care about, wherever they sit in the zip:
 //   saved_posts.json       – every save (incl. ones not in a folder), creator + date
 //   saved_collections.json – folder names and which posts are in each
-// The layout has changed over the years, so this walks the JSON generically:
-// any object holding an instagram.com post link is a save, and "Collection"
-// header entries set the current folder name.
+// Current layout (2025+): root arrays of { timestamp, label_values: [...] }.
+//   saved_posts: label_values = URL, Caption, Owner{Username}; timestamp = save time.
+//   saved_collections: label_values = Name, Update time, Media[ { dict: <post fields> } ].
+// Older layouts are handled by a generic walk: any object holding an instagram.com
+// post link is a save, and "Collection" header entries set the current folder name.
 // Pure (no phone APIs) so it can be tested on a PC.
 import { strFromU8, unzipSync } from 'fflate';
 import { parseShare } from './instagram';
@@ -53,11 +55,13 @@ export function parseExport(files: { name: string; bytes: Uint8Array }[]): Parse
   }
 
   const byKey = new Map<string, ImportEntry>();
-  const add = (href: string, creator: string, ts: number, folder: string | null) => {
+  /** dated = ts is the real save time (saved_posts), not a folder's creation time. */
+  const add = (href: string, creator: string, ts: number, folder: string | null, caption = '', dated = false) => {
     const p = parseShare(href);
     if (!p || p.kind === 'link') return;
     const cur = byKey.get(p.key);
-    const savedAt = ts > 0 ? (ts < 1e12 ? ts * 1000 : ts) : 0;
+    const at = ts > 0 ? (ts < 1e12 ? ts * 1000 : ts) : 0;
+    const cap = caption ? fixMojibake(caption).trim() : '';
     if (!cur) {
       byKey.set(p.key, {
         key: p.key,
@@ -65,18 +69,55 @@ export function parseExport(files: { name: string; bytes: Uint8Array }[]): Parse
         url: p.url,
         shortcode: p.shortcode,
         creator: cleanCreator(creator) || p.creator || '',
-        savedAt,
+        savedAt: at,
+        dated: dated && at > 0,
+        caption: cap,
         folders: folder ? [folder] : [],
       });
       return;
     }
     if (!cur.creator && creator) cur.creator = cleanCreator(creator);
-    if (savedAt && (!cur.savedAt || savedAt < cur.savedAt)) cur.savedAt = savedAt;
+    if (!cur.caption && cap) cur.caption = cap;
+    if (at) {
+      if (dated && !cur.dated) {
+        cur.savedAt = at;
+        cur.dated = true;
+      } else if (dated === cur.dated && (!cur.savedAt || at < cur.savedAt)) cur.savedAt = at;
+    }
     if (folder && !cur.folders.includes(folder)) cur.folders.push(folder);
   };
 
+  // Current layout first; docs it understands are skipped by the generic walk.
+  const handled = new Set<Json>();
+  for (const doc of jsonDocs) {
+    const list = topList(doc.data);
+    if (!list || !list.some((e) => labelValues(e))) continue;
+    handled.add(doc.data);
+    for (const e of list) {
+      const lv = labelValues(e);
+      if (!lv) continue;
+      const ts = isObj(e) && typeof e.timestamp === 'number' ? e.timestamp : 0;
+      const media = group(lv, 'Media');
+      const name = field(lv, 'Name');
+      if (media && name !== null) {
+        // A folder: its posts sit inside. The entry's timestamp is when the folder was made.
+        const folder = fixMojibake(name.trim()) || null;
+        for (const m of media) {
+          const rec = isObj(m) && Array.isArray(m.dict) ? (m.dict as Json[]) : null;
+          if (!rec) continue;
+          const post = postFields(rec);
+          if (post) add(post.url, post.creator, ts, folder, post.caption, false);
+        }
+        continue;
+      }
+      const post = postFields(lv);
+      if (post) add(post.url, post.creator, ts, null, post.caption, true);
+    }
+  }
+
   // Collections first is not required: entries merge by reel.
   for (const doc of jsonDocs) {
+    if (handled.has(doc.data)) continue;
     const isCollections = /collection/i.test(doc.name) || hasKey(doc.data, 'saved_saved_collections');
     const list = topList(doc.data);
     if (!list) continue;
@@ -100,7 +141,7 @@ export function parseExport(files: { name: string; bytes: Uint8Array }[]): Parse
         f = titleOf(e);
         if (creator === f) creator = '';
       }
-      for (const href of links) add(href, header !== null ? '' : creator, ts, f);
+      for (const href of links) add(href, header !== null ? '' : creator, ts, f, '', !isCollections);
     }
   }
 
@@ -110,6 +151,37 @@ export function parseExport(files: { name: string; bytes: Uint8Array }[]): Parse
 }
 
 /* ---------- JSON helpers ---------- */
+
+type LV = Json[];
+
+function labelValues(e: Json): LV | null {
+  return isObj(e) && Array.isArray(e.label_values) ? (e.label_values as LV) : null;
+}
+
+/** { label: "Caption", value: "..." } → value */
+function field(lv: LV, label: string): string | null {
+  for (const x of lv) {
+    if (isObj(x) && x.label === label) {
+      if (typeof x.value === 'string') return x.value;
+      if (typeof x.href === 'string') return x.href;
+    }
+  }
+  return null;
+}
+
+/** { title: "Owner", dict: [...] } → dict */
+function group(lv: LV, title: string): Json[] | null {
+  for (const x of lv) if (isObj(x) && x.title === title && Array.isArray(x.dict)) return x.dict as Json[];
+  return null;
+}
+
+function postFields(lv: LV): { url: string; caption: string; creator: string } | null {
+  const url = field(lv, 'URL');
+  if (!url || !POST_RE.test(url)) return null;
+  const owner = group(lv, 'Owner')?.find((o) => isObj(o) && Array.isArray(o.dict));
+  const creator = owner && isObj(owner) ? field(owner.dict as LV, 'Username') ?? '' : '';
+  return { url, caption: field(lv, 'Caption') ?? '', creator };
+}
 
 function isObj(v: Json): v is Record<string, Json> {
   return !!v && typeof v === 'object' && !Array.isArray(v);

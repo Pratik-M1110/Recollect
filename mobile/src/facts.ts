@@ -1,0 +1,76 @@
+// "Did you know?" — surfaces saves that carry a useful, unusual piece of information
+// (a government website to check something, a right you have, a money trick, a strange fact).
+// Only real caption text is shown, never invented. Pure (testable on a PC).
+
+type Src = { id: number; caption: string; creator: string; cats: string[] };
+
+const CUES: [RegExp, number][] = [
+  [/\b(government|govt|sarkari|ministry|official)\b/i, 2.5],
+  [/\b(scheme|yojana|subsidy|pension|ration|aadhaa?r|pan card|passport|voter id|digilocker|umang|epfo?|uan|irctc|rto|challan|fastag)\b/i, 2.5],
+  [/\b(your rights?|consumer|court|legal(ly)?|law|illegal|police|fir|complaint|refund|compensation|rules? say)\b/i, 2],
+  [/\b(unclaimed|inherit(ance)?|property|insurance claim|lost money|forgotten (money|account)s?)\b/i, 3],
+  [/\b(check (if|whether|your)|find out|track|verify|know (if|whether))\b/i, 1.5],
+  [/\b(website|portal|\.gov\.in|gov\.in|app)\b/i, 1],
+  [/\b(free|without paying|for free)\b/i, 0.8],
+  [/\b(did you know|most people (don'?t|do not)|nobody (tells|knows)|few people know|you didn'?t know|hidden|secret|little[- ]known)\b/i, 2],
+  [/\b(fact|facts|science|psychology|history|study (shows|found)|research (shows|found))\b/i, 1.2],
+  [/\b(scam|fraud|cheat(ing|ed)?|beware|alert)\b/i, 1.5],
+  [/\b(tax|itr|bank|loan|emi|credit score|cibil|interest|gold|mutual funds?|sip|ppf|nps|fd)\b/i, 1],
+  [/\b(trick|hack|tip|shortcut|feature)\b/i, 0.6],
+  [/\*\d+#|\b1800[- ]?\d{3}[- ]?\d{4}\b|\b\d{3,5}\b helpline/i, 1.5], // USSD codes / helplines
+];
+
+const PENALTY: [RegExp, number][] = [
+  [/\bcomment\b[^.\n]{0,40}\b(link|dm|guide|course|send|get)\b/i, 2.5],
+  [/\b(link in (my )?bio|dm me|follow (me )?for (more|part))\b/i, 1.5],
+  [/\b(hiring|we are hiring|apply now|job opening|vacancy)\b/i, 2],
+  [/\b(giveaway|discount code|use code|sponsored|ad)\b/i, 1.5],
+  [/\b(read the caption|underground|secret (ai |websites?|tools?)|won'?t find anywhere|mind[- ]?blowing)\b/i, 2],
+];
+
+/** The caption as readable text: no hashtags, mentions-only or emoji-only lines. */
+export function factText(caption: string, max = 300): string {
+  const lines: string[] = [];
+  for (const raw of caption.split('\n')) {
+    const line = raw
+      .replace(/#[^\s#]+/g, '')
+      .replace(/(^|\s)@[A-Za-z0-9._]+/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (line.replace(/[\s\W_]/g, '').length < 3) continue;
+    if (/^(follow|like|share|save|comment|tag)\b/i.test(line) && line.length < 60) continue;
+    if (/^read the caption\W*$/i.test(line.replace(/[^\w\s]/g, '').trim())) continue;
+    lines.push(line);
+    if (lines.join(' ').length > max) break;
+  }
+  let text = lines.join(' ');
+  if (text.length > max) {
+    const cut = text.slice(0, max);
+    const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+    text = stop > max * 0.5 ? cut.slice(0, stop + 1) : cut.trimEnd() + '…';
+  }
+  return text;
+}
+
+export function factScore(it: Src): number {
+  const text = factText(it.caption, 600);
+  if (text.length < 50) return 0;
+  let s = 0;
+  for (const [re, w] of CUES) if (re.test(it.caption)) s += w;
+  for (const [re, w] of PENALTY) if (re.test(it.caption)) s -= w;
+  if (it.cats.some((c) => c === 'govt' || c === 'fun' || c === 'money' || c === 'health' || c === 'security')) s += 1;
+  if (it.cats.includes('jobs')) s -= 1.5;
+  // Very short or very long captions explain less well in a card.
+  if (text.length < 90) s -= 1;
+  return Math.max(0, s);
+}
+
+/** The best candidates, strongest first. */
+export function factPool<T extends Src>(items: T[], size = 150): T[] {
+  return items
+    .map((it) => ({ it, s: factScore(it) }))
+    .filter((x) => x.s >= 3)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, size)
+    .map((x) => x.it);
+}

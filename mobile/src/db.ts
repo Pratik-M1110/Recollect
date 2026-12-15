@@ -20,6 +20,7 @@ export type Item = {
   thumb: string; // local file uri of the cover image, '' if none yet
   thumbState: number; // 0 = not tried, 1 = saved, 2 = failed
   savedAt: number; // ms
+  addedAt: number; // when you shared or pasted it into Recollect (ms); 0 = came only from an import
   opened: number; // times opened inside Recollect
   lastOpened: number | null;
   source: string; // 'share' | 'manual' | 'import'
@@ -61,6 +62,7 @@ type Row = {
   transcript: string;
   heard_cov: number;
   heard_at: number;
+  added_at: number;
 };
 
 const db = SQLite.openDatabaseSync('recollect.db');
@@ -136,6 +138,11 @@ export async function initDb(): Promise<void> {
   if (!cols.has('transcript')) await db.execAsync(`ALTER TABLE items ADD COLUMN transcript TEXT NOT NULL DEFAULT ''`);
   if (!cols.has('heard_cov')) await db.execAsync(`ALTER TABLE items ADD COLUMN heard_cov REAL NOT NULL DEFAULT 0`);
   if (!cols.has('heard_at')) await db.execAsync(`ALTER TABLE items ADD COLUMN heard_at INTEGER NOT NULL DEFAULT 0`);
+  if (!cols.has('added_at')) {
+    // "Newly added": reels you shared or pasted in. Earlier ones count from their save time; imports don't count.
+    await db.execAsync(`ALTER TABLE items ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0`);
+    await db.execAsync(`UPDATE items SET added_at = saved_at WHERE source <> 'import'`);
+  }
   // Notes used to be one text field per reel: move them into the notes list once.
   if (!(await kvGet<boolean>('notes-v1', false))) {
     await db.execAsync(
@@ -183,6 +190,7 @@ const toItem = (r: Row): Item => ({
   thumb: r.thumb ?? '',
   thumbState: r.thumb_state ?? 0,
   savedAt: r.saved_at,
+  addedAt: r.added_at ?? 0,
   opened: r.opened,
   lastOpened: r.last_opened,
   source: r.source,
@@ -218,14 +226,16 @@ export async function findByKey(key: string): Promise<Item | null> {
 export async function insertItem(p: { key: string; kind: Kind; url: string; shortcode: string | null; creator?: string | null; source: string }): Promise<Item> {
   // Sharing a reel on purpose brings it back even if it was deleted before.
   await db.runAsync('DELETE FROM removed WHERE key = ?', p.key);
+  const now = Date.now();
   const res = await db.runAsync(
-    'INSERT INTO items (key, kind, url, shortcode, creator, saved_at, source) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO items (key, kind, url, shortcode, creator, saved_at, added_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     p.key,
     p.kind,
     p.url,
     p.shortcode,
     p.creator ?? '',
-    Date.now(),
+    now,
+    now,
     p.source,
   );
   const r = await db.getFirstAsync<Row>('SELECT * FROM items WHERE id = ?', res.lastInsertRowId);
@@ -268,6 +278,42 @@ export async function setTopicsMany(updates: { id: number; cats: string[]; filed
 }
 
 /** Deletes a save and remembers its link, so a later re-import doesn't bring it back. */
+/**
+ * A reel saved as an Instagram short link, now resolved: give it its real identity. If that reel
+ * is already saved, the short-link copy goes (keeping your notes and topic choice on the other one
+ * only if it has none) and the existing reel moves to the front of "Newly added".
+ */
+export async function resolveLinkItem(id: number, p: { key: string; kind: Kind; url: string; shortcode: string | null; creator: string | null }): Promise<'updated' | 'merged'> {
+  const other = await db.getFirstAsync<{ id: number }>('SELECT id FROM items WHERE key = ? AND id <> ?', p.key, id);
+  if (other) {
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        `UPDATE items SET added_at = MAX(added_at, (SELECT added_at FROM items WHERE id = ?)),
+           note = CASE WHEN note = '' THEN (SELECT note FROM items WHERE id = ?) ELSE note END
+         WHERE id = ?`,
+        id,
+        id,
+        other.id,
+      );
+      await db.runAsync('UPDATE notes SET item_key = ? WHERE item_key = (SELECT key FROM items WHERE id = ?)', p.key, id);
+      await db.runAsync('DELETE FROM chats WHERE item_key = (SELECT key FROM items WHERE id = ?)', id);
+      await db.runAsync('DELETE FROM items WHERE id = ?', id);
+    });
+    return 'merged';
+  }
+  await db.runAsync(
+    `UPDATE items SET key = ?, kind = ?, url = ?, shortcode = ?, creator = CASE WHEN creator = '' THEN ? ELSE creator END,
+       enriched = 0, thumb_state = 0, play = 0 WHERE id = ?`,
+    p.key,
+    p.kind,
+    p.url,
+    p.shortcode,
+    p.creator ?? '',
+    id,
+  );
+  return 'updated';
+}
+
 export async function deleteItem(id: number): Promise<void> {
   await db.withTransactionAsync(async () => {
     await db.runAsync('INSERT OR REPLACE INTO removed (key, at) SELECT key, ? FROM items WHERE id = ?', Date.now(), id);
@@ -318,6 +364,11 @@ export async function addNote(n: Omit<Note, 'id'>): Promise<Note> {
 
 export async function deleteNote(id: number): Promise<void> {
   await db.runAsync('DELETE FROM notes WHERE id = ?', id);
+}
+
+/** Sharing a reel you already have puts it back at the front of "Newly added". */
+export async function markAdded(id: number, at: number): Promise<void> {
+  await db.runAsync('UPDATE items SET added_at = ? WHERE id = ?', at, id);
 }
 
 export async function markOpened(id: number): Promise<void> {

@@ -245,7 +245,7 @@ export const TICK_JS = `
     if (!v) return;
     if (window.__rcRate && v.playbackRate !== window.__rcRate) v.playbackRate = window.__rcRate;
     var d = isFinite(v.duration) ? v.duration : 0;
-    window.ReactNativeWebView.postMessage(JSON.stringify({ tick: [v.currentTime || 0, d, (!v.paused && !v.ended) ? 1 : 0, v.playbackRate || 1, v.muted ? 1 : 0] }));
+    window.ReactNativeWebView.postMessage(JSON.stringify({ tick: [v.currentTime || 0, d, (!v.paused && !v.ended) ? 1 : 0, v.playbackRate || 1, (v.muted || window.__rcMuted) ? 1 : 0] }));
   }, 500);
 })();
 true;

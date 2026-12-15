@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as db from './db';
 import type { ImportEntry, ImportStats, Item, ItemPatch, Note } from './db';
 import { DEFAULT_MODEL } from './claude';
-import type { ParsedShare } from './instagram';
+import { isShareLink, resolveShareLink, type ParsedShare } from './instagram';
 import { assignTopics, TOPIC_RULES_VERSION } from './topics';
 import type { ThemeMode } from './theme';
 
@@ -13,6 +13,7 @@ export type SaveSheet = { itemId: number; existed: boolean; fromShare: boolean }
 
 type Toast = { msg: string; at: number } | null;
 export type Watch = { id: number; at: number };
+export type Playlist = { ids: number[]; start: number; title: string; at: number };
 const HISTORY_MAX = 500;
 
 type Store = {
@@ -49,6 +50,10 @@ type Store = {
   explored: (it: Item) => boolean;
   discoverTopic: string | null;
   setDiscoverTopic: (id: string | null) => void;
+  /** A list of reels to swipe through in Discover (discoverTopic 'list'), e.g. a Home shelf. */
+  playlist: Playlist | null;
+  /** Opens Discover full screen at `startId`, swiping through `ids` like Instagram's reels. */
+  playReels: (ids: number[], startId: number, title: string) => void;
   addOpen: boolean;
   setAddOpen: (v: boolean) => void;
   /** You signed in to Instagram inside Recollect, so licensed-music reels can play here. */
@@ -96,6 +101,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [seen, setSeen] = useState<Set<number>>(new Set());
   const [discoverTopic, setDiscoverTopic] = useState<string | null>(null);
+  const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [igSignedIn, setIgSignedInState] = useState(false);
   const [igLoginOpen, setIgLoginOpen] = useState(false);
@@ -145,10 +151,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await db.kvSet('topic-rules', TOPIC_RULES_VERSION);
       }
       setReady(true);
+      // Reels saved as short "/share/<id>" links (offline, or by an older build): resolve them now.
+      const stuck = it.filter((i) => i.kind === 'link' && isShareLink(i.url));
+      let fixed = 0;
+      for (const s of stuck) {
+        const p = await resolveShareLink(s.url);
+        console.log(`RECOLLECT_RESOLVE #${s.id} ${s.url} -> ${p ? p.url : 'failed'}`);
+        if (p) (await db.resolveLinkItem(s.id, p), fixed++);
+      }
+      if (fixed) await reload();
     })().catch((e) => console.error('init failed', e));
   }, [reload, retopic]);
 
   const showToast = useCallback((msg: string) => setToast({ msg, at: Date.now() }), []);
+
+  const playReels = useCallback((ids: number[], startId: number, title: string) => {
+    setPlaylist({ ids, start: Math.max(0, ids.indexOf(startId)), title, at: Date.now() });
+    setDiscoverTopic('list');
+    setTabState('discover');
+    setTopicOpen(null);
+  }, []);
 
   const setTab = useCallback((t: Tab) => {
     setTabState(t);
@@ -156,9 +178,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const save = useCallback(
-    async (p: ParsedShare, source: string) => {
+    async (shared: ParsedShare, source: string) => {
+      // Instagram's short "/share/<id>" links: follow them to the real reel first.
+      const p = (shared.kind === 'link' && isShareLink(shared.url) && (await resolveShareLink(shared.url))) || shared;
       const existing = await db.findByKey(p.key);
-      if (existing) return { item: existing, existed: true };
+      if (existing) {
+        const at = Date.now();
+        await db.markAdded(existing.id, at);
+        setItems((prev) => prev.map((i) => (i.id === existing.id ? { ...i, addedAt: at } : i)));
+        return { item: { ...existing, addedAt: at }, existed: true };
+      }
       const item = await db.insertItem({ ...p, source });
       await db.setTopicsMany([{ id: item.id, cats: ['other'], filedBy: '' }]);
       await reload();
@@ -332,6 +361,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       explored,
       discoverTopic,
       setDiscoverTopic,
+      playlist,
+      playReels,
       addOpen,
       setAddOpen,
       igSignedIn,
@@ -355,7 +386,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     // byId reads a ref; items in deps keeps consumers fresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
+    [ready, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -4,7 +4,7 @@ export type IconName =
   | 'flame' | 'play' | 'check' | 'x' | 'plus' | 'search' | 'home' | 'grid' | 'layers' | 'user'
   | 'clock' | 'back' | 'spark' | 'lock' | 'ext' | 'right' | 'skip' | 'trophy' | 'eye' | 'trash'
   | 'link' | 'note' | 'inbox' | 'bulb' | 'shuffle' | 'gear' | 'download' | 'bookmark' | 'sun' | 'moon' | 'compass' | 'up'
-  | 'music' | 'heart' | 'replay' | 'calendar' | 'sparkles';
+  | 'music' | 'heart' | 'replay' | 'calendar' | 'sparkles' | 'sound' | 'soundOff';
 
 type Props = { name: IconName; size?: number; color: string; fill?: boolean; stroke?: number };
 
@@ -50,6 +50,10 @@ function shapes(n: IconName, p: object) {
       );
     case 'sparkles':
       return <Path {...p} d="M10 3.5l1.6 4.4L16 9.5l-4.4 1.6L10 15.5l-1.6-4.4L4 9.5l4.4-1.6zM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8z" />;
+    case 'sound':
+      return <Path {...p} d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" />;
+    case 'soundOff':
+      return <Path {...p} d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5" />;
     case 'check':
       return <Path {...p} d="M5 12.5l4.5 4.5L19 7.5" />;
     case 'x':

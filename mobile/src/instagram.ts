@@ -46,6 +46,36 @@ export function parseShare(text: string | null | undefined, webUrl?: string | nu
   return { key: clean, kind: 'link', url: clean, shortcode: null, creator: null };
 }
 
+// Since late 2026 Instagram often shares a short link instead: "https://www.instagram.com/share/<id>"
+// (sometimes "/share/reel/<id>"). It carries no shortcode. Asked by a plain HTTP client (not a
+// browser), Instagram answers with a redirect to the real "/reel/<shortcode>/" or "/p/<shortcode>/".
+const SHARE_RE = /https?:\/\/(?:www\.|m\.)?instagram\.com\/share\/(?:(?:reels?|p)\/)?[A-Za-z0-9_-]+/i;
+
+export const isShareLink = (url: string) => SHARE_RE.test(url);
+
+/** Follows an Instagram short share link to the reel or post it points at. null when offline or unknown. */
+export async function resolveShareLink(url: string): Promise<ParsedShare | null> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    // A browser user agent gets a page that redirects with JavaScript; a plain client gets a 302.
+    const res = await fetch(url.match(SHARE_RE)![0], { method: 'HEAD', headers: { 'User-Agent': 'okhttp/4.12.0' }, signal: ctl.signal });
+    const final = res.url || '';
+    let decoded = final;
+    try {
+      decoded = decodeURIComponent(final); // a login wall keeps the reel in "?next=/reel/<code>/"
+    } catch {
+      // keep as-is
+    }
+    const p = parseShare(decoded);
+    return p && p.kind !== 'link' ? p : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function embedUrl(kind: Kind, shortcode: string | null): string | null {
   if (!shortcode || kind === 'link') return null;
   // "/captioned/" includes the caption under the player; plain "/embed/" leaves it out.

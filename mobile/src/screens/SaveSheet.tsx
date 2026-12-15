@@ -77,7 +77,7 @@ export function SaveSheet() {
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: F.heavy, fontSize: 22, color: t.ink }}>{sheet.existed ? 'Already saved' : 'Saved'}</Text>
             <Text numberOfLines={1} style={{ fontFamily: F.regular, fontSize: 14, color: t.muted }}>
-              {sheet.existed ? `You saved this ${agoTxt(item.savedAt)}` : item.title || capLine || 'Recollect will sort it by topic'}
+              {sheet.existed ? `You saved this ${agoTxt(item.savedAt)} · moved to Newly added` : item.title || capLine || 'Recollect will sort it by topic'}
             </Text>
           </View>
         </View>

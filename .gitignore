@@ -25,3 +25,4 @@ backup-*/
 
 # Native module build output
 mobile/modules/*/android/build/
+mobile/modules/*/android/.gradle/

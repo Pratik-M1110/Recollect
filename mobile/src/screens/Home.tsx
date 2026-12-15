@@ -62,7 +62,7 @@ function watchedAgo(at: number): string {
 export function Home() {
   const t = useTheme();
   const { width } = useWindowDimensions();
-  const { items, setTab, openDetail, openTopic, setImportOpen, setAddOpen, explored, setDiscoverTopic, notes, setJournalOpen, history, byId, setHistoryOpen } = useStore();
+  const { items, setTab, playReels, openTopic, setImportOpen, setAddOpen, explored, setDiscoverTopic, notes, setJournalOpen, history, byId, setHistoryOpen } = useStore();
 
   const facts = useMemo(() => shuffled(factPool(items, 60), dayKey()).slice(0, 10), [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [factIdx, setFactIdx] = useState(0);
@@ -85,6 +85,8 @@ export function Home() {
   const fresh = items.filter((i) => !explored(i)).length;
   const memory = useMemo(() => onThisDay(items), [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const lovedAll = useMemo(() => items.filter((i) => i.fav).sort((a, b) => b.fav - a.fav), [items]);
+  const added = useMemo(() => items.filter((i) => i.addedAt).sort((a, b) => b.addedAt - a.addedAt), [items]);
+  const addedNew = added.filter((i) => !explored(i)).length;
   const learning = useMemo(() => items.filter((i) => i.learn === 1).sort((a, b) => b.learnAt - a.learnAt), [items]);
   const noteReels = useMemo(() => new Set(notes.map((n) => n.itemKey)).size, [notes]);
   const recent = useMemo(() => history.map((w) => ({ it: byId(w.id), at: w.at })).filter((r) => r.it).slice(0, 12), [history, byId]);
@@ -131,7 +133,7 @@ export function Home() {
             onMomentumScrollEnd={(e) => setFactIdx(Math.round(e.nativeEvent.contentOffset.x / heroW))}
             renderItem={({ item: f }) => (
               <View style={{ width: heroW, paddingHorizontal: 18 }}>
-                <Press onPress={() => openDetail(f.id)} scaleTo={0.985} style={{ height: heroH, borderRadius: 28, overflow: 'hidden', backgroundColor: t.surface }}>
+                <Press onPress={() => playReels(facts.map((x) => x.id), f.id, 'Did you know?')} scaleTo={0.985} style={{ height: heroH, borderRadius: 28, overflow: 'hidden', backgroundColor: t.surface }}>
                   <Cover item={f} badge={false} rounded={0} style={{ width: '100%', height: '100%', aspectRatio: undefined }} />
                   <Scrim id={`hero${f.id}`} from={0.15} strength={0.96} />
                   <View style={{ position: 'absolute', left: 20, right: 20, bottom: 20, gap: 12 }}>
@@ -167,6 +169,21 @@ export function Home() {
             ))}
           </View>
         </View>
+      ) : null}
+
+      {added.length ? (
+        <Shelf
+          title="Newly added"
+          sub={addedNew ? `${addedNew} not watched yet` : `Your latest ${added.length === 1 ? 'save' : 'saves'}, all watched`}
+          action="Play all"
+          onAction={() => {
+            setDiscoverTopic('new');
+            setTab('discover');
+          }}
+          items={added.slice(0, 15)}
+          onOpen={(id) => playReels(added.map((x) => x.id), id, 'Newly added')}
+          subFor={(it) => `${explored(it) ? '' : 'New · '}${watchedAgo(it.addedAt)}`}
+        />
       ) : null}
 
       {/* Topics: colourful tiles */}
@@ -208,7 +225,7 @@ export function Home() {
           action="See all"
           onAction={() => setHistoryOpen(true)}
           items={recent.map((r) => r.it!)}
-          onOpen={openDetail}
+          onOpen={(id) => playReels(recent.map((r) => r.it!.id), id, 'Recently watched')}
           width={130}
           subFor={(it) => watchedAgo(watchedAt.get(it.id) ?? 0)}
         />
@@ -219,7 +236,7 @@ export function Home() {
           title="Continue learning"
           sub={`${learning.length} reel${learning.length === 1 ? '' : 's'} you're learning`}
           items={learning}
-          onOpen={openDetail}
+          onOpen={(id) => playReels(learning.map((x) => x.id), id, 'Continue learning')}
           width={150}
           badge={
             <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}>
@@ -248,7 +265,7 @@ export function Home() {
           title={memory.label}
           sub={`${memory.list.length === 1 ? 'One save' : `${memory.list.length} saves`} from ${yearsAgo(memory.list[0].savedAt)}${memory.list.some((i) => new Date(i.savedAt).getFullYear() !== new Date(memory.list[0].savedAt).getFullYear()) ? ' and earlier' : ''}`}
           items={memory.list}
-          onOpen={openDetail}
+          onOpen={(id) => playReels(memory.list.map((x) => x.id), id, memory.label)}
           subFor={(it) => yearsAgo(it.savedAt)}
         />
       ) : null}
@@ -263,7 +280,7 @@ export function Home() {
             setTab('discover');
           }}
           items={lovedAll.slice(0, 15)}
-          onOpen={openDetail}
+          onOpen={(id) => playReels(lovedAll.map((x) => x.id), id, 'Loved')}
           badge={
             <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="heart" size={13} color="#ff3b5c" fill />

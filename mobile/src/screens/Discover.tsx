@@ -23,7 +23,7 @@ export function Discover() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { items, byId, seen, explored, markSeen, openDetail, discoverTopic, setDiscoverTopic, setTab, openTopic, toggleFav, showToast, detailId, remove, igSignedIn, tab, watched } = useStore();
+  const { items, byId, seen, explored, markSeen, openDetail, discoverTopic, setDiscoverTopic, playlist, setTab, openTopic, toggleFav, showToast, detailId, remove, igSignedIn, tab, watched } = useStore();
   const [del, setDel] = useState<Item | null>(null);
   const [askId, setAskId] = useState<number | null>(null);
   const [pageH, setPageH] = useState(0);
@@ -40,11 +40,23 @@ export function Discover() {
   // Reels that play here come before ones Instagram only plays in its app.
   const initial = useMemo<Page[]>(() => {
     const all = itemsRef.current;
+    // A Home shelf (or any list) opened full screen: its reels in its order, starting at the one you tapped.
+    if (discoverTopic === 'list') {
+      const have = new Set(all.map((i) => i.id));
+      return (playlist?.ids ?? []).filter((id) => have.has(id)).map((id) => ({ key: `r${id}`, id }));
+    }
     // "Loved": everything you hearted, newest heart first, no shuffling.
     if (discoverTopic === 'loved') {
       return all
         .filter((i) => i.fav)
         .sort((a, b) => b.fav - a.fav)
+        .map((it) => ({ key: `r${it.id}`, id: it.id }));
+    }
+    // "Newly added": what you shared or pasted in, newest first, no shuffling.
+    if (discoverTopic === 'new') {
+      return all
+        .filter((i) => i.addedAt)
+        .sort((a, b) => b.addedAt - a.addedAt)
         .map((it) => ({ key: `r${it.id}`, id: it.id }));
     }
     const base = discoverTopic ? all.filter((i) => i.cats.includes(discoverTopic)) : all;
@@ -59,9 +71,23 @@ export function Discover() {
     // "Did you know?" lives on Home only; the feed is just reels.
     return [...fresh, ...old].map((it) => ({ key: `r${it.id}`, id: it.id }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [discoverTopic, seed, igSignedIn]);
-  const [pages, setPages] = useState(initial);
-  useEffect(() => setPages(initial), [initial]);
+  }, [discoverTopic, seed, igSignedIn, playlist]);
+  // Where a list starts: the reel you tapped (deleted reels before it are skipped).
+  const startAt = useMemo(() => {
+    if (discoverTopic !== 'list' || !playlist) return 0;
+    const want = playlist.ids[playlist.start];
+    return Math.max(0, initial.findIndex((p) => p.id === want));
+  }, [discoverTopic, playlist, initial]);
+  useEffect(() => setIndex(startAt), [startAt, playlist?.at]);
+  // The feed's pages: the list above, plus any "More like this" reels slotted in. When the list
+  // itself changes (another topic, a Home shelf), use the new one straight away, in the same
+  // render, so the feed never mounts on the old reels and opens at the wrong one.
+  const [own, setOwn] = useState({ from: initial, pages: initial });
+  const pages = own.from === initial ? own.pages : initial;
+  const setPages = useCallback(
+    (f: (ps: Page[]) => Page[]) => setOwn((o) => ({ from: initial, pages: f(o.from === initial ? o.pages : initial) })),
+    [initial],
+  );
   // Deleted reels drop out, so the next one slides straight into place (no blank page).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const live = useMemo(() => pages.filter((p) => byId(p.id)), [pages, items]);
@@ -81,7 +107,12 @@ export function Discover() {
   const counts = useMemo(() => topicCounts(items), [items]);
   const topics = useMemo(() => ALL_TOPICS.filter((x) => counts[x.id] && x.id !== 'other').sort((a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0)), [counts]);
   const lovedN = useMemo(() => items.filter((i) => i.fav).length, [items]);
-  const left = useMemo(() => (discoverTopic && discoverTopic !== 'loved' ? items.filter((i) => i.cats.includes(discoverTopic)) : items).filter((i) => !explored(i)).length, [items, discoverTopic, explored]);
+  const addedN = useMemo(() => items.filter((i) => i.addedAt).length, [items]);
+  const left = useMemo(
+    () =>
+      (discoverTopic === 'list' ? [] : discoverTopic === 'new' ? items.filter((i) => i.addedAt) : discoverTopic && discoverTopic !== 'loved' ? items.filter((i) => i.cats.includes(discoverTopic)) : items).filter((i) => !explored(i)).length,
+    [items, discoverTopic, explored],
+  );
 
   const onViewable = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
     const v = viewableItems[0] as (ListViewToken & { item?: Page }) | undefined;
@@ -113,7 +144,7 @@ export function Discover() {
       showToast(`${rel.length} more like this, up next ↓`);
       setTimeout(() => listRef.current?.scrollToIndex({ index: at + 1, animated: true }), 450);
     },
-    [live, showToast],
+    [live, showToast, setPages],
   );
 
   const render = useCallback(
@@ -157,7 +188,8 @@ export function Discover() {
       {pageH ? (
         <FlatList
           ref={listRef}
-          key={`${discoverTopic}-${seed}`}
+          key={`${discoverTopic}-${seed}-${discoverTopic === 'list' ? playlist?.at : 0}`}
+          initialScrollIndex={startAt < live.length ? startAt : 0}
           data={live}
           keyExtractor={(p) => p.key}
           renderItem={render}
@@ -179,7 +211,11 @@ export function Discover() {
           ListEmptyComponent={
             <View style={{ height: pageH, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
               <Text style={{ fontFamily: F.semi, fontSize: 16, color: t.muted, textAlign: 'center' }}>
-                {discoverTopic === 'loved' ? 'Nothing loved yet.\nTap the ❤️ on any reel and it lands here.' : 'Nothing here yet.'}
+                {discoverTopic === 'loved'
+                  ? 'Nothing loved yet.\nTap the ❤️ on any reel and it lands here.'
+                  : discoverTopic === 'new'
+                    ? 'Nothing added yet.\nShare a reel to Recollect and it lands here.'
+                    : 'Nothing here yet.'}
               </Text>
             </View>
           }
@@ -190,15 +226,21 @@ export function Discover() {
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top + 8, paddingBottom: 8, backgroundColor: alpha(t.bg, 0.72), borderBottomWidth: 1, borderBottomColor: t.glassEdge }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 18 }}>
           <Chip label="Everything" on={!discoverTopic} onPress={() => pick(null)} />
+          {discoverTopic === 'list' && playlist ? <Chip emoji="▶️" label={playlist.title} count={live.length} on onPress={() => {}} /> : null}
+          {addedN ? <Chip emoji="🆕" label="Newly added" count={addedN} on={discoverTopic === 'new'} onPress={() => pick('new')} /> : null}
           {lovedN ? <Chip emoji="❤️" label="Loved" count={lovedN} on={discoverTopic === 'loved'} onPress={() => pick('loved')} /> : null}
           {topics.map((x) => (
             <Chip key={x.id} emoji={x.emoji} label={x.name} on={discoverTopic === x.id} onPress={() => pick(x.id)} />
           ))}
         </ScrollView>
         <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted, paddingHorizontal: 20, paddingTop: 6 }}>
-          {discoverTopic === 'loved'
+          {discoverTopic === 'list'
+            ? `${index + 1} of ${live.length} · swipe up for the next one`
+            : discoverTopic === 'loved'
             ? `${lovedN} reel${lovedN === 1 ? '' : 's'} you loved, newest first`
-            : left
+            : discoverTopic === 'new'
+              ? `${addedN} reel${addedN === 1 ? '' : 's'} you added, newest first${left ? ` · ${left} not watched yet` : ''}`
+              : left
               ? `${left.toLocaleString('en-IN')} still new${discoverTopic ? ` in ${topicById(discoverTopic).name}` : ''}`
               : 'You have seen them all'}
         </Text>

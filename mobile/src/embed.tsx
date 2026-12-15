@@ -2,7 +2,7 @@
 // player websites use, no login. We show it in Reel detail, and read the creator,
 // caption and cover image from it so search, topics and covers have real data.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Animated, Easing, Image, PanResponder, Modal, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, Image, PanResponder, Modal, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { embedUrl } from './instagram';
@@ -77,7 +77,7 @@ const READER_JS = `
 true;
 `;
 
-type Read = { hlock?: number; user?: string; caption?: string; img?: string; blocked?: boolean; gone?: boolean; ok?: boolean; dump?: string; ended?: boolean; tick?: [number, number, number, number, number] };
+type Read = { muted?: number; hlock?: number; user?: string; caption?: string; img?: string; blocked?: boolean; gone?: boolean; ok?: boolean; dump?: string; ended?: boolean; tick?: [number, number, number, number, number] };
 
 /** Playback progress → "AI listens", the chosen speed, and stopping the listener when the player goes away. */
 function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typeof WebView> | null>) {
@@ -92,6 +92,7 @@ function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typ
     web.current?.injectJavaScript(rateJs(rate));
   }, [rate, web]);
   useEffect(() => () => onLeave(item.id), [item.id]);
+  useSoundSync(web);
   const itemRef = useRef(item);
   itemRef.current = item;
   // Seek bar: where the video is (0..1), moved smoothly between the twice-a-second reports.
@@ -295,6 +296,164 @@ const holdJs = (hold: boolean) =>
   hold
     ? `window.__rcHold = true; window.__rcWas = []; document.querySelectorAll('video').forEach(function (v) { if (!v.paused) { window.__rcWas.push(v); v.pause(); } }); true;`
     : `window.__rcHold = false; (window.__rcWas || []).forEach(function (v) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }); window.__rcWas = []; true;`;
+
+// Sound on/off, shared by every player like Instagram's: mute one reel and the next one
+// starts muted too. Lasts until the app closes.
+let soundOff = false;
+const soundSubs = new Set<(off: boolean) => void>();
+function setSoundOff(off: boolean) {
+  if (off === soundOff) return;
+  soundOff = off;
+  soundSubs.forEach((f) => f(off));
+}
+const muteFlagJs = () => `window.__rcMuted = ${soundOff ? 'true' : 'false'}; true;`;
+
+const subscribeSound = (f: () => void) => {
+  soundSubs.add(f);
+  return () => {
+    soundSubs.delete(f);
+  };
+};
+
+/** Instagram's speaker button: sound off / on for this reel and the ones after it. */
+function SoundBtn() {
+  const off = useSyncExternalStore(subscribeSound, () => soundOff);
+  return (
+    <Pressable
+      onPress={() => setSoundOff(!off)}
+      hitSlop={10}
+      accessibilityLabel={off ? 'Turn sound on' : 'Turn sound off'}
+      style={{ position: 'absolute', top: 12, right: 12, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
+    >
+      <Icon name={off ? 'soundOff' : 'sound'} size={18} color="#fff" stroke={2} />
+    </Pressable>
+  );
+}
+
+/** Keeps a player's sound in step when another player changes it. */
+function useSoundSync(web: React.RefObject<React.ComponentRef<typeof WebView> | null>) {
+  useEffect(() => {
+    const f = (off: boolean) => web.current?.injectJavaScript(`window.__rcMuted = ${off}; if (window.__rcApplyMute) window.__rcApplyMute(); true;`);
+    soundSubs.add(f);
+    return () => {
+      soundSubs.delete(f);
+    };
+  }, [web]);
+}
+
+// Instagram's gestures on the video, in both players:
+//   tap = pause / play (a play icon stays in the middle while paused)
+//   press and hold = pause while your finger is down, play again when you let go
+// Sound is the speaker button on the player (SoundBtn). Swipes and scrolls are left alone,
+// and so is the very first tap that starts a reel.
+const gestureJs = (full: boolean) => `
+(function () {
+  if (window.__rcGest) return;
+  window.__rcGest = true;
+  var st = document.createElement('style');
+  // Instagram's own white play triangle (shown while paused) is hidden: Recollect shows its own.
+  // Only made invisible, so Instagram's tap that first starts a reel still lands on it.
+  st.textContent = 'html,body,video{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}' +
+    '[role=button][aria-label="Play"],[role=button][aria-label="Pause"]{opacity:0!important}' +
+    '#rc-snd{position:fixed;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:36px;background:rgba(0,0,0,.55);' +
+    'display:flex;align-items:center;justify-content:center;z-index:2147483647;pointer-events:none;opacity:0;transform:scale(.8);transition:opacity .18s,transform .18s;visibility:visible!important}' +
+    '#rc-snd.on{opacity:1;transform:scale(1)}#rc-snd svg{width:34px;height:34px;visibility:visible!important}#rc-snd *{visibility:visible!important}';
+  (document.head || document.documentElement).appendChild(st);
+  var PLAY = '<path d="M8 5v14l11-7z" fill="#fff"/>';
+  // The play icon while you've paused it; gone once it plays again.
+  function playIcon(show) {
+    var b = document.getElementById('rc-snd');
+    if (!b) { b = document.createElement('div'); b.id = 'rc-snd'; b.innerHTML = '<svg viewBox="0 0 24 24">' + PLAY + '</svg>'; document.body.appendChild(b); }
+    b.classList.toggle('on', !!show);
+  }
+  setInterval(function () { var v = vid(); if (window.__rcUserPaused && v && !v.paused) { window.__rcUserPaused = false; playIcon(false); } }, 400);
+  function vid() { return document.querySelector('video.rc-v') || document.querySelector('video'); }
+  function press(el) {
+    var o = { bubbles: true, cancelable: true, view: window };
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) {
+      el.dispatchEvent(t.indexOf('pointer') === 0 ? new PointerEvent(t, o) : new MouseEvent(t, o));
+    });
+  }
+  // Public embed: set video.muted directly. Instagram's own reel page undoes that, so there we
+  // press its audio button instead, then give its label time to catch up before checking again
+  // (pressing twice on a stale label would flip the sound straight back).
+  var tries = 0, lastPress = 0;
+  function apply() {
+    var want = !!window.__rcMuted;
+    if (${full ? 'true' : 'false'}) {
+      var tog = document.querySelector('[aria-label="Toggle audio"]');
+      if (!tog) return;
+      var isOff = !!document.querySelector('[aria-label="Audio is muted"]');
+      if (isOff === want) { tries = 0; return; }
+      if (tries < 4 && Date.now() - lastPress > 1500) { tries++; lastPress = Date.now(); window.__rcSelf = true; press(tog); window.__rcSelf = false; }
+      return;
+    }
+    document.querySelectorAll('video').forEach(function (v) { if (v.muted !== want) v.muted = want; });
+  }
+  window.__rcApplyMute = function () { tries = 0; lastPress = 0; apply(); };
+  setInterval(apply, 400);
+
+  var x0 = 0, y0 = 0, t0 = 0, moved = false, armed = false, held = false, holdT = null, eat = false;
+  function onVideo(x, y) {
+    var v = vid();
+    if (!v || (v.paused && !(v.currentTime > 0.05))) return null; // not started yet: Instagram's own tap starts it
+    var r = v.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? v : null;
+  }
+  function resume() {
+    held = false;
+    window.__rcPress = false;
+    var v = vid();
+    if (v && v.paused && !window.__rcHold) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+  }
+  document.addEventListener('touchstart', function (e) {
+    armed = false;
+    if (e.touches.length !== 1) { clearTimeout(holdT); if (held) resume(); return; }
+    var x = e.touches[0].clientX, y = e.touches[0].clientY;
+    if (!onVideo(x, y)) return;
+    x0 = x; y0 = y; t0 = Date.now(); moved = false; armed = true;
+    clearTimeout(holdT);
+    holdT = setTimeout(function () {
+      if (!armed || moved) return;
+      var v = vid();
+      if (v && !v.paused) { held = true; window.__rcPress = true; v.pause(); }
+    }, 260);
+  }, { capture: true, passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (!armed || e.touches.length !== 1) return;
+    if (Math.abs(e.touches[0].clientX - x0) > 10 || Math.abs(e.touches[0].clientY - y0) > 10) {
+      moved = true;
+      clearTimeout(holdT);
+      if (held) resume();
+    }
+  }, { capture: true, passive: true });
+  function end() {
+    clearTimeout(holdT);
+    if (!armed) return;
+    armed = false;
+    if (held) { resume(); eat = true; }
+    else if (!moved && Date.now() - t0 < 260) {
+      var v = vid();
+      if (v) {
+        if (v.paused) { window.__rcUserPaused = false; playIcon(false); var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+        else { window.__rcUserPaused = true; v.pause(); playIcon(true); }
+      }
+      eat = true;
+    }
+    if (eat) setTimeout(function () { eat = false; }, 400);
+  }
+  document.addEventListener('touchend', end, { capture: true, passive: true });
+  document.addEventListener('touchcancel', function () { clearTimeout(holdT); armed = false; if (held) resume(); }, { capture: true, passive: true });
+  // The tap was ours: Instagram's own tap action (pause / play) must not also run.
+  ['click', 'pointerup', 'mouseup'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+      if (eat && e.isTrusted && !window.__rcSelf) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+})();
+true;
+`;
 
 /** Keeps a player paused while `paused` is true (e.g. scrolled off screen), and resumes after. */
 function useHold(paused: boolean | undefined) {
@@ -537,8 +696,8 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
         source={{ uri }}
         style={{ backgroundColor: '#000' }}
         webviewDebuggingEnabled={__DEV__}
-        injectedJavaScriptBeforeContentLoaded={CLEAN_JS}
-        injectedJavaScript={CLEAN_JS + READER_JS + playerJs(autoplay || round > 0) + NO_PINCH_JS + SWIPE_JS + extras.js}
+        injectedJavaScriptBeforeContentLoaded={muteFlagJs() + CLEAN_JS}
+        injectedJavaScript={CLEAN_JS + READER_JS + playerJs(autoplay || round > 0) + NO_PINCH_JS + SWIPE_JS + gestureJs(false) + extras.js}
         onMessage={(e) => {
           let d: Read = {};
           try {
@@ -547,6 +706,7 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
             return;
           }
           if (d.tick) return extras.tick(d.tick);
+          if (d.muted !== undefined) return setSoundOff(!!d.muted);
           if (d.hlock !== undefined) return holdForSwipe(!!d.hlock);
           if (d.ended) {
             onEnded(item.id);
@@ -588,6 +748,7 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
         </Pressable>
       ) : null}
       {!blocked && !ended && !loading && extras.seek.dur > 0 ? <SeekBar seek={extras.seek} /> : null}
+      {!blocked && !ended && !loading && item.kind === 'reel' ? <SoundBtn /> : null}
       {blocked ? <BlockedCard item={item} compact={compact} gone={blocked === 3} /> : null}
     </View>
   );
@@ -657,20 +818,37 @@ function BlockedCard({ item, compact, gone }: { item: Item; compact?: boolean; g
 
 const readable = (i: Item) => !!i.shortcode && i.kind !== 'link';
 
+// Reels you added whose read failed get one more try per app session (a share sends you
+// back to Instagram mid-read, and older builds gave up on them for good).
+const retried = new Set<number>();
+const failed = (i: Item) => i.enriched === 2 || (!i.thumb && i.thumbState === 2);
+
+function useAppActive(): boolean {
+  const [on, setOn] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => setOn(s === 'active'));
+    return () => sub.remove();
+  }, []);
+  return on;
+}
+
 /**
  * Invisible worker, one reel at a time: covers on screen first, then reels missing a
- * caption, then every other missing cover (newest first). Pauses between reels so a
- * big library doesn't hammer Instagram. Gives up on a reel after 20 s.
+ * caption, then every other missing cover (newest first), then a retry of reels you added
+ * that failed. Pauses between reels so a big library doesn't hammer Instagram. Gives up on
+ * a reel after 20 s, and only reads while Recollect is on screen (the clock doesn't run
+ * while you're back in Instagram).
  */
 export function Enricher() {
   const { items, ready, detailId } = useStore();
+  const active = useAppActive();
   const [, setTick] = useState(0);
   useEffect(() => onWanted(() => setTick((n) => n + 1)), []);
   const [gapDone, setGapDone] = useState(true);
   const lastId = useRef<number | null>(null);
 
   let next: Item | undefined;
-  if (ready && detailId == null) {
+  if (ready && active && detailId == null) {
     const byId = new Map(items.map((i) => [i.id, i]));
     for (const id of wantedIds()) {
       const it = byId.get(id);
@@ -679,7 +857,10 @@ export function Enricher() {
         break;
       }
     }
-    next ??= items.find((i) => readable(i) && i.enriched === 0) ?? items.find((i) => readable(i) && !i.thumb && i.thumbState === 0);
+    next ??=
+      items.find((i) => readable(i) && i.enriched === 0) ??
+      items.find((i) => readable(i) && !i.thumb && i.thumbState === 0) ??
+      items.find((i) => readable(i) && i.addedAt > 0 && failed(i) && !retried.has(i.id));
   }
 
   useEffect(() => {
@@ -704,6 +885,7 @@ function EnrichOne({ item }: { item: Item }) {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (done.current) return;
+      retried.add(item.id);
       dropWanted(item.id);
       update(item.id, { ...(item.enriched === 0 ? { enriched: 2 } : {}), ...(item.thumb ? {} : { thumbState: 2 }) }).catch(() => {});
     }, 20000);
@@ -718,10 +900,12 @@ function EnrichOne({ item }: { item: Item }) {
         mediaPlaybackRequiresUserAction
         onMessage={(e) => {
           done.current = true;
+          retried.add(item.id);
           onMessage(e);
         }}
         onError={() => {
           done.current = true;
+          retried.add(item.id);
           dropWanted(item.id);
           update(item.id, { ...(item.enriched === 0 ? { enriched: 2 } : {}), thumbState: 2 }).catch(() => {});
         }}
@@ -799,8 +983,8 @@ const FULL_JS = `
       // Sound on through Instagram's own audio button (setting v.muted gets undone).
       var muted = document.querySelector('[aria-label="Audio is muted"]');
       var tog = document.querySelector('[aria-label="Toggle audio"]');
-      if (muted && tog && unmuteTries < 6) { unmuteTries++; press(tog); }
-      if (v.paused && !userPaused && !dl && !window.__rcHold) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      if (!window.__rcMuted && muted && tog && unmuteTries < 6) { unmuteTries++; press(tog); }
+      if (v.paused && !userPaused && !window.__rcUserPaused && !dl && !window.__rcHold && !window.__rcPress) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
       if (!v.paused) tell('playing');
     } else if (ticks > 20) {
       var b = document.body ? (document.body.innerText || '') : '';
@@ -827,21 +1011,22 @@ function FullPlayer({ item, height, style, compact, paused }: { item: Item; heig
         source={{ uri }}
         style={{ backgroundColor: '#000' }}
         webviewDebuggingEnabled={__DEV__}
-        injectedJavaScriptBeforeContentLoaded={FULL_JS}
-        injectedJavaScript={NO_PINCH_JS + SWIPE_JS + extras.js}
+        injectedJavaScriptBeforeContentLoaded={muteFlagJs() + FULL_JS}
+        injectedJavaScript={NO_PINCH_JS + SWIPE_JS + gestureJs(true) + extras.js}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         setBuiltInZoomControls={false}
         scalesPageToFit={false}
         setSupportMultipleWindows={false}
         onMessage={(e) => {
-          let d: { full?: 'playing' | 'login' | 'gone'; tick?: [number, number, number, number, number]; hlock?: number } = {};
+          let d: { full?: 'playing' | 'login' | 'gone'; tick?: [number, number, number, number, number]; hlock?: number; muted?: number } = {};
           try {
             d = JSON.parse(e.nativeEvent.data);
           } catch {
             return;
           }
           if (d.tick) return extras.tick(d.tick);
+          if (d.muted !== undefined) return setSoundOff(!!d.muted);
           if (d.hlock !== undefined) return holdForSwipe(!!d.hlock);
           if (!d.full) return;
           setState(d.full);
@@ -861,6 +1046,7 @@ function FullPlayer({ item, height, style, compact, paused }: { item: Item; heig
         </View>
       ) : null}
       {state === 'playing' && extras.seek.dur > 0 ? <SeekBar seek={extras.seek} /> : null}
+      {state === 'playing' ? <SoundBtn /> : null}
       {state === 'login' ? <BlockedCard item={item} compact={compact} /> : null}
       {state === 'gone' ? <BlockedCard item={item} compact={compact} gone /> : null}
     </View>

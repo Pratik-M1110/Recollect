@@ -1,5 +1,5 @@
-// Discover: a full-screen feed of your own saves. The reel on screen plays right here; swipe up
-// for the next. Reels you haven't seen come first, and "More like this" slots related reels in right after the one you're watching.
+// Discover: a feed of your own saves that scrolls freely, like Instagram's home feed. The reel
+// most in view plays right here; full screen locks one reel to the screen at a time. Reels you haven't seen come first, and "More like this" slots related reels in right after the one you're watching.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View, type ListViewToken } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +18,8 @@ import type { Item } from '../db';
 type Page = { key: string; id: number; why?: string };
 
 const HEADER = 84; // topic chips + counter, floating over the feed
+const INFO = 132; // title block under each player
+const GAP = 18; // space between cards
 
 export function Discover() {
   const t = useTheme();
@@ -34,7 +36,12 @@ export function Discover() {
   const seenRef = useRef(seen);
   seenRef.current = seen;
   const listRef = useRef<FlatList<Page>>(null);
+  const placed = useRef('');
   const zoomLock = useZooming();
+  // Card size: a 4:5 player like Instagram's feed, never taller than the screen allows.
+  const top = insets.top + HEADER;
+  const playerH = pageH ? Math.max(240, Math.min(Math.round((width - 24) * 1.25), pageH - top - INFO - 10)) : 0;
+  const cardH = playerH + INFO + GAP;
 
   // The order is fixed per topic/session so covers arriving don't reshuffle what you're swiping.
   // Reels that play here come before ones Instagram only plays in its app.
@@ -142,22 +149,34 @@ export function Discover() {
         return [...ps.slice(0, k + 1), ...add, ...ps.slice(k + 1)];
       });
       showToast(`${rel.length} more like this, up next ↓`);
-      setTimeout(() => listRef.current?.scrollToIndex({ index: at + 1, animated: true }), 450);
+      setTimeout(() => listRef.current?.scrollToIndex({ index: at + 1, animated: true, viewOffset: top }), 450);
     },
-    [live, showToast, setPages],
+    [live, showToast, setPages, top],
+  );
+
+  // Full screen swipes through this same feed; coming back, the feed is at the reel you ended on.
+  const queue = useMemo(() => live.map((p) => p.id), [live]);
+  const backFromFull = useCallback(
+    (id: number) => {
+      const i = live.findIndex((p) => p.id === id);
+      if (i < 0) return;
+      setIndex(i);
+      setTimeout(() => listRef.current?.scrollToIndex({ index: i, animated: false, viewOffset: top }), 50);
+    },
+    [live, top],
   );
 
   const render = useCallback(
     ({ item: p, index: i }: { item: Page; index: number }) => {
       const it = byId(p.id);
-      if (!it || !pageH) return <View style={{ height: pageH }} />;
-      const top = insets.top + HEADER;
+      if (!it || !cardH) return <View style={{ height: cardH }} />;
       return (
         <ReelPage
           it={it}
-          h={pageH}
-          w={width}
-          top={top}
+          playerH={playerH}
+          cardH={cardH}
+          queue={queue}
+          onExitFull={backFromFull}
           active={i === index && detailId == null && tab === 'discover'}
           signedIn={igSignedIn}
           first={i === 0}
@@ -176,7 +195,7 @@ export function Discover() {
     },
     // items in deps: re-render pages when a cover or heart changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pageH, width, insets.top, items, index, moreLike, detailId, igSignedIn, tab],
+    [cardH, playerH, queue, backFromFull, items, index, moreLike, detailId, igSignedIn, tab],
   );
 
   return (
@@ -190,26 +209,30 @@ export function Discover() {
           ref={listRef}
           key={`${discoverTopic}-${seed}-${discoverTopic === 'list' ? playlist?.at : 0}`}
           initialScrollIndex={startAt < live.length ? startAt : 0}
+          onLayout={() => {
+            // A list opened at a reel: put that reel just under the floating chips (once).
+            const k = `${discoverTopic}-${seed}-${playlist?.at ?? 0}`;
+            if (placed.current === k) return;
+            placed.current = k;
+            if (startAt > 0 && startAt < live.length) listRef.current?.scrollToOffset({ offset: cardH * startAt, animated: false });
+          }}
           data={live}
           keyExtractor={(p) => p.key}
           renderItem={render}
           extraData={[items, index]}
-          pagingEnabled
           scrollEnabled={!zoomLock}
-          decelerationRate="fast"
-          snapToInterval={pageH}
-          snapToAlignment="start"
-          disableIntervalMomentum
           showsVerticalScrollIndicator={false}
-          getItemLayout={(_, i) => ({ length: pageH, offset: pageH * i, index: i })}
-          windowSize={3}
-          initialNumToRender={2}
-          maxToRenderPerBatch={2}
+          ListHeaderComponent={<View style={{ height: top }} />}
+          ListFooterComponent={<View style={{ height: Math.max(0, pageH - top - cardH) }} />}
+          getItemLayout={(_, i) => ({ length: cardH, offset: top + cardH * i, index: i })}
+          windowSize={5}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
           removeClippedSubviews
           onViewableItemsChanged={onViewable}
-          viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 75 }}
           ListEmptyComponent={
-            <View style={{ height: pageH, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+            <View style={{ height: pageH - top, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
               <Text style={{ fontFamily: F.semi, fontSize: 16, color: t.muted, textAlign: 'center' }}>
                 {discoverTopic === 'loved'
                   ? 'Nothing loved yet.\nTap the ❤️ on any reel and it lands here.'
@@ -223,7 +246,7 @@ export function Discover() {
       ) : null}
 
       {/* Topic picker + progress, floating over the feed */}
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top + 8, paddingBottom: 8, backgroundColor: alpha(t.bg, 0.72), borderBottomWidth: 1, borderBottomColor: t.glassEdge }}>
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: insets.top + 8, paddingBottom: 8, backgroundColor: alpha(t.bg, 0.96), borderBottomWidth: 1, borderBottomColor: t.glassEdge }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 18 }}>
           <Chip label="Everything" on={!discoverTopic} onPress={() => pick(null)} />
           {discoverTopic === 'list' && playlist ? <Chip emoji="▶️" label={playlist.title} count={live.length} on onPress={() => {}} /> : null}
@@ -235,7 +258,7 @@ export function Discover() {
         </ScrollView>
         <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted, paddingHorizontal: 20, paddingTop: 6 }}>
           {discoverTopic === 'list'
-            ? `${index + 1} of ${live.length} · swipe up for the next one`
+            ? `${index + 1} of ${live.length} · scroll for more`
             : discoverTopic === 'loved'
             ? `${lovedN} reel${lovedN === 1 ? '' : 's'} you loved, newest first`
             : discoverTopic === 'new'
@@ -267,9 +290,10 @@ export function Discover() {
 
 function ReelPage({
   it,
-  h,
-  w,
-  top,
+  playerH,
+  cardH,
+  queue,
+  onExitFull,
   active,
   signedIn,
   first,
@@ -282,9 +306,10 @@ function ReelPage({
   onTopic,
 }: {
   it: Item;
-  h: number;
-  w: number;
-  top: number;
+  playerH: number;
+  cardH: number;
+  queue: number[];
+  onExitFull: (id: number) => void;
   active: boolean;
   signedIn: boolean;
   first: boolean;
@@ -298,8 +323,6 @@ function ReelPage({
 }) {
   const t = useTheme();
   const topic = topicById(it.cats[0] ?? 'other');
-  const INFO = 132; // title block under the player
-  const playerH = h - top - INFO - 10;
   const canPlay = !!it.shortcode && it.kind !== 'link';
   const isNew = it.opened === 0;
   // Big heart that bursts over the video when you love a reel.
@@ -317,10 +340,10 @@ function ReelPage({
   const excerpt = licensed ? factText(it.caption, 260) : '';
 
   return (
-    <View style={{ height: h, paddingTop: top }}>
+    <View style={{ height: cardH }}>
       <View style={{ height: playerH, marginHorizontal: 12 }}>
         {active && canPlay ? (
-          <Embed item={it} height={playerH} autoplay compact />
+          <Embed item={it} height={playerH} autoplay compact queue={queue} onExitFull={onExitFull} />
         ) : (
           <Pressable onPress={onDetails} style={{ height: playerH, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
             <Cover item={it} badge={false} rounded={0} style={{ height: playerH, aspectRatio: undefined, width: '100%' }} />
@@ -350,7 +373,7 @@ function ReelPage({
         </Animated.View>
 
         {/* Action rail */}
-        <View style={{ position: 'absolute', right: 10, bottom: 18, gap: 14, alignItems: 'center' }}>
+        <View style={{ position: 'absolute', right: 10, bottom: 16, gap: 8, alignItems: 'center' }}>
           <RailBtn icon="heart" label={it.fav ? 'Loved' : 'Love'} on={!!it.fav} onPress={love} />
           <RailBtn icon="sparkles" label="Ask AI" onPress={onAsk} />
           <RailBtn icon="layers" label="More like" onPress={onMore} />
@@ -382,7 +405,7 @@ function ReelPage({
         {first ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
             <Icon name="up" size={14} color={t.muted} stroke={2.2} />
-            <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted }}>Swipe up for the next one</Text>
+            <Text style={{ fontFamily: F.semi, fontSize: 12, color: t.muted }}>Scroll for more · full screen to swipe reel by reel</Text>
           </View>
         ) : null}
       </View>
@@ -403,8 +426,8 @@ function RailBtn({ icon, label, on, onPress }: { icon: IconName; label: string; 
   }, [on, pop]);
   return (
     <Press onPress={onPress} scaleTo={0.85} label={label} style={{ alignItems: 'center', gap: 3 }}>
-      <Animated.View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(20,20,28,0.42)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center', transform: [{ scale: pop }] }}>
-        <Icon name={icon} size={24} color={on ? '#ff3b5c' : '#fff'} fill={on && icon === 'heart'} stroke={2.1} />
+      <Animated.View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(20,20,28,0.42)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', alignItems: 'center', justifyContent: 'center', transform: [{ scale: pop }] }}>
+        <Icon name={icon} size={22} color={on ? '#ff3b5c' : '#fff'} fill={on && icon === 'heart'} stroke={2.1} />
       </Animated.View>
       <Text style={{ fontFamily: F.semi, fontSize: 11, color: '#fff', textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 4 }}>{label}</Text>
     </Press>

@@ -2,7 +2,7 @@
 // player websites use, no login. We show it in Reel detail, and read the creator,
 // caption and cover image from it so search, topics and covers have real data.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Animated, AppState, Easing, Image, PanResponder, Modal, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, FlatList, Image, PanResponder, Modal, Pressable, StatusBar, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { embedUrl } from './instagram';
@@ -79,8 +79,14 @@ true;
 
 type Read = { muted?: number; hlock?: number; user?: string; caption?: string; img?: string; blocked?: boolean; gone?: boolean; ok?: boolean; dump?: string; ended?: boolean; tick?: [number, number, number, number, number] };
 
+// Where each reel was last playing, so full screen opens at the same moment and closing it
+// comes back to where full screen got to.
+const lastPos = new Map<number, number>();
+// How many players show each reel (the small one stays, paused, under full screen).
+const openPlayers = new Map<number, number>();
+
 /** Playback progress → "AI listens", the chosen speed, and stopping the listener when the player goes away. */
-function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typeof WebView> | null>) {
+function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typeof WebView> | null>, paused?: boolean, startAt?: number) {
   const { update, showToast } = useStore();
   const rate = useRate();
   const first = useRef(true);
@@ -91,10 +97,32 @@ function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typ
     }
     web.current?.injectJavaScript(rateJs(rate));
   }, [rate, web]);
-  useEffect(() => () => onLeave(item.id), [item.id]);
+  useEffect(() => {
+    const id = item.id;
+    openPlayers.set(id, (openPlayers.get(id) ?? 0) + 1);
+    return () => {
+      const n = (openPlayers.get(id) ?? 1) - 1;
+      if (n > 0) openPlayers.set(id, n);
+      else {
+        openPlayers.delete(id);
+        onLeave(id);
+      }
+    };
+  }, [item.id]);
   useSoundSync(web);
   const itemRef = useRef(item);
   itemRef.current = item;
+  // Jump to a moment once the video reports in: where full screen opened, or where it left off.
+  const pending = useRef<number | null>(startAt ?? null);
+  const own = useRef(0);
+  const pausedRef = useRef(!!paused);
+  useEffect(() => {
+    if (pausedRef.current && !paused) {
+      const p = lastPos.get(item.id);
+      if (p != null && Math.abs(p - own.current) > 1.5) pending.current = p;
+    }
+    pausedRef.current = !!paused;
+  }, [paused, item.id]);
   // Seek bar: where the video is (0..1), moved smoothly between the twice-a-second reports.
   const frac = useRef(new Animated.Value(0)).current;
   const [dur, setDur] = useState(0);
@@ -103,13 +131,21 @@ function usePlayerExtras(item: Item, web: React.RefObject<React.ComponentRef<typ
     js: TICK_JS + (rate !== 1 ? rateJs(rate) : ''),
     tick: (t: [number, number, number, number, number]) => {
       const [pos, d, playing, r] = t;
+      own.current = pos;
+      if (pending.current != null && d > 0) {
+        const to = Math.min(pending.current, Math.max(0, d - 0.5));
+        pending.current = null;
+        if (Math.abs(to - pos) > 1.5) web.current?.injectJavaScript(seekJs(to));
+      }
+      if (playing && !pausedRef.current) lastPos.set(itemRef.current.id, pos);
       if (d > 0 && Math.abs(d - dur) > 0.5) setDur(d);
       if (d > 0 && !scrubbing.current) {
         frac.stopAnimation();
         frac.setValue(Math.min(1, pos / d));
         if (playing) Animated.timing(frac, { toValue: Math.min(1, (pos + 0.5 * (r || 1)) / d), duration: 500, easing: Easing.linear, useNativeDriver: true }).start();
       }
-      onTick({ item: itemRef.current, update, toast: showToast }, t);
+      // A player held still under full screen stays quiet, so "AI listens" follows the one playing.
+      if (!pausedRef.current) onTick({ item: itemRef.current, update, toast: showToast }, t);
     },
     seek: { frac, dur, scrubbing, to: (sec: number) => web.current?.injectJavaScript(seekJs(sec)) },
   };
@@ -264,10 +300,12 @@ const playerJs = (autoplay: boolean) => `
     return document.querySelector('video') || document.querySelector('.EmbeddedMedia') || document.querySelector('[class*="EmbeddedMedia"]');
   }
   function kick() {
-    if (window.__rcHold) return;
     n++;
     var v = document.querySelector('video');
     if (v && !v.paused) { started = true; return; }
+    // Held back (the next reel in full screen): load it now, silently and still, and stop once the
+    // video is ready; it starts the moment it's let go.
+    if (window.__rcHold && v && v.readyState >= 2) return;
     var m = media();
     if (m) {
       var r = m.getBoundingClientRect();
@@ -277,11 +315,57 @@ const playerJs = (autoplay: boolean) => `
     }
     if (!started && n < 12) setTimeout(kick, 600);
   }
-  if (${autoplay ? 'true' : 'false'}) setTimeout(kick, 900);
-  setInterval(function () {
-    var b = document.body ? (document.body.innerText || '') : '';
-    if (/Watch again/i.test(b)) window.ReactNativeWebView.postMessage(JSON.stringify({ ended: true }));
-  }, 700);
+  if (${autoplay ? 'true' : 'false'}) {
+    setTimeout(kick, 900);
+    window.__rcKick = function () { n = 0; started = false; kick(); };
+    // While held, anything that starts playing is muted and stopped at once (it still buffers).
+    document.addEventListener('play', function (e) {
+      if (window.__rcHold && e.target && e.target.tagName === 'VIDEO') { e.target.muted = true; e.target.pause(); window.__rcPreMuted = true; }
+    }, true);
+  }
+  var told = false;
+  function check() {
+    var b = document.body ? (document.body.textContent || '') : '';
+    if (!/Watch again/i.test(b)) return;
+    hideEnd();
+    if (!told) {
+      told = true;
+      window.ReactNativeWebView.postMessage(JSON.stringify({ ended: true }));
+    }
+  }
+  // Catch Instagram's end screen the moment it's added, before it's ever drawn.
+  var queued = false;
+  new MutationObserver(function () {
+    if (queued) return;
+    queued = true;
+    Promise.resolve().then(function () { queued = false; check(); });
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  document.addEventListener('ended', function (e) {
+    if (e.target && e.target.tagName === 'VIDEO') { told = true; window.ReactNativeWebView.postMessage(JSON.stringify({ ended: true })); setTimeout(check, 0); }
+  }, true);
+  setInterval(check, 700);
+  // Instagram's own end screen (white play triangle, "Watch again on Instagram"): hidden, so only
+  // Recollect's Watch again shows, over the reel's last frame.
+  function hideEnd() {
+    var hide = function (e) { e.style.setProperty('visibility', 'hidden', 'important'); };
+    document.querySelectorAll('a,button,span,div').forEach(function (e) {
+      var t = e.textContent || '';
+      if (t.length < 60 && /Watch again/i.test(t) && !e.querySelector('img,video,picture,canvas')) hide(e);
+    });
+    var v = document.querySelector('video');
+    var box = (v || media() || document.body).getBoundingClientRect();
+    [0.5, 0.42, 0.58].forEach(function (y) {
+      var els = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height * y);
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i];
+        if (e === document.body || e === document.documentElement) break;
+        // Keep the picture: the video, its last frame, and anything holding them.
+        if (/^(IMG|VIDEO|PICTURE|CANVAS)$/.test(e.tagName) || e.querySelector('img,video,picture,canvas')) continue;
+        if (getComputedStyle(e).backgroundImage !== 'none') continue;
+        hide(e);
+      }
+    });
+  }
 })();
 true;
 `;
@@ -295,7 +379,7 @@ true;
 const holdJs = (hold: boolean) =>
   hold
     ? `window.__rcHold = true; window.__rcWas = []; document.querySelectorAll('video').forEach(function (v) { if (!v.paused) { window.__rcWas.push(v); v.pause(); } }); true;`
-    : `window.__rcHold = false; (window.__rcWas || []).forEach(function (v) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }); window.__rcWas = []; true;`;
+    : `window.__rcHold = false; if (window.__rcPreMuted) { window.__rcPreMuted = false; document.querySelectorAll('video').forEach(function (v) { v.muted = !!window.__rcMuted; }); if (window.__rcApplyMute) window.__rcApplyMute(); } (window.__rcWas || []).forEach(function (v) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }); window.__rcWas = []; if (window.__rcKick) window.__rcKick(); true;`;
 
 // Sound on/off, shared by every player like Instagram's: mute one reel and the next one
 // starts muted too. Lasts until the app closes.
@@ -457,7 +541,9 @@ true;
 
 /** Keeps a player paused while `paused` is true (e.g. scrolled off screen), and resumes after. */
 function useHold(paused: boolean | undefined) {
-  const ref = useRef<React.ComponentRef<typeof WebView>>(null);
+  const ref = useRef<React.ComponentRef<typeof WebView>>(null) as React.RefObject<React.ComponentRef<typeof WebView> | null> & { heldAtStart?: boolean };
+  const start = useRef(!!paused);
+  ref.heldAtStart = start.current;
   const first = useRef(true);
   useEffect(() => {
     if (first.current && !paused) {
@@ -470,11 +556,126 @@ function useHold(paused: boolean | undefined) {
   return ref;
 }
 
-export function Embed(props: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean }) {
+type EmbedProps = { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean };
+
+/**
+ * queue: the reels full screen can swipe through (e.g. the Discover feed), in order.
+ * onExitFull: which reel full screen was on when you closed it.
+ */
+export function Embed({ queue, onExitFull, ...props }: EmbedProps & { queue?: number[]; onExitFull?: (id: number) => void }) {
+  const [fs, setFs] = useState(false);
+  const ids = queue && queue.includes(props.item.id) ? queue : [props.item.id];
+  return (
+    <View>
+      <Player {...props} paused={props.paused || fs} />
+      <Pressable
+        onPress={() => setFs(true)}
+        hitSlop={10}
+        accessibilityLabel="Full screen"
+        style={{ position: 'absolute', top: 12, right: props.item.kind === 'reel' ? 56 : 12, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Icon name="expand" size={18} color="#fff" stroke={2} />
+      </Pressable>
+      {fs ? (
+        <FullScreen
+          ids={ids}
+          start={ids.indexOf(props.item.id)}
+          onClose={(id) => {
+            setFs(false);
+            if (id !== props.item.id) onExitFull?.(id);
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function Player(props: EmbedProps & { startAt?: number }) {
   const { igSignedIn } = useStore();
   const [full, setFull] = useState(false);
   // Licensed music: the public embed can't play it; Instagram's own reel page can (signed in).
   return <Zoomable>{igSignedIn && (props.item.play === 2 || full) ? <FullPlayer {...props} /> : <EmbedPlayer {...props} onBlocked={() => igSignedIn && setFull(true)} />}</Zoomable>;
+}
+
+/**
+ * Full screen, like Instagram's Reels viewer: one reel fills the phone, and swiping up or down
+ * locks onto the next or previous one. Back or the shrink button closes it.
+ */
+function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onClose: (id: number) => void }) {
+  const { byId, watched, markSeen } = useStore();
+  const insets = useSafeAreaInsets();
+  const lock = useZooming();
+  const [h, setH] = useState(0);
+  const [index, setIndex] = useState(start);
+  const [moved, setMoved] = useState(false);
+  const [startAt] = useState(() => lastPos.get(ids[start]));
+  const cur = useRef(start);
+  cur.current = index;
+  const close = () => onClose(ids[cur.current] ?? ids[start]);
+  const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    const v = viewableItems[0];
+    if (v?.index == null) return;
+    if (v.index !== cur.current) setMoved(true);
+    setIndex(v.index);
+  }).current;
+  // Into Recently watched after a few seconds on screen, as in Discover.
+  const curId = ids[index];
+  useEffect(() => {
+    if (curId == null) return;
+    markSeen(curId);
+    const tm = setTimeout(() => watched(curId), 3000);
+    return () => clearTimeout(tm);
+  }, [curId, watched, markSeen]);
+  return (
+    <Modal visible animationType="fade" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
+      <StatusBar hidden />
+      <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 28) }}>
+        <View style={{ flex: 1 }} onLayout={(e) => setH(Math.round(e.nativeEvent.layout.height))}>
+          {h > 0 ? (
+            <FlatList
+              data={ids}
+              keyExtractor={(id) => String(id)}
+              initialScrollIndex={start}
+              getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
+              pagingEnabled
+              decelerationRate="fast"
+              disableIntervalMomentum
+              scrollEnabled={!lock}
+              showsVerticalScrollIndicator={false}
+              windowSize={5}
+              initialNumToRender={2}
+              removeClippedSubviews={false} // pages off screen stay attached, so the next reel really loads
+              maxToRenderPerBatch={2}
+              extraData={[index, moved]}
+              onViewableItemsChanged={onViewable}
+              viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+              renderItem={({ item: id, index: i }) => {
+                const it = byId(id);
+                return (
+                  <View style={{ height: h, backgroundColor: '#000' }}>
+                    {/* The reel on screen plays; the ones either side stay loaded and still, so a swipe starts at once. */}
+                    {it && Math.abs(i - index) <= 1 && it.shortcode && it.kind !== 'link' ? (
+                      <Player item={it} height={h} autoplay paused={i !== index} startAt={i === start && !moved ? startAt : undefined} style={{ borderRadius: 0 }} />
+                    ) : it?.thumb ? (
+                      <Image source={{ uri: it.thumb }} style={{ flex: 1 }} resizeMode="contain" />
+                    ) : null}
+                  </View>
+                );
+              }}
+            />
+          ) : null}
+        </View>
+        <Pressable
+          onPress={close}
+          hitSlop={10}
+          accessibilityLabel="Exit full screen"
+          style={{ position: 'absolute', top: insets.top + 12, left: 12, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="shrink" size={20} color="#fff" stroke={2} />
+        </Pressable>
+      </View>
+    </Modal>
+  );
 }
 
 // Inside the page: two-finger touches do nothing there, so the app's own pinch gets them.
@@ -672,9 +873,9 @@ function Zoomable({ children }: { children: React.ReactNode }) {
   );
 }
 
-function EmbedPlayer({ item, height, style, autoplay = false, compact = false, paused, onBlocked }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; onBlocked: () => void }) {
+function EmbedPlayer({ item, height, style, autoplay = false, compact = false, paused, startAt, onBlocked }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; startAt?: number; onBlocked: () => void }) {
   const web = useHold(paused);
-  const extras = usePlayerExtras(item, web);
+  const extras = usePlayerExtras(item, web, paused, startAt);
   const uri = embedUrl(item.kind, item.shortcode);
   const read = useApplyRead(item);
   const [loading, setLoading] = useState(true);
@@ -696,7 +897,7 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
         source={{ uri }}
         style={{ backgroundColor: '#000' }}
         webviewDebuggingEnabled={__DEV__}
-        injectedJavaScriptBeforeContentLoaded={muteFlagJs() + CLEAN_JS}
+        injectedJavaScriptBeforeContentLoaded={(web.heldAtStart ? 'window.__rcHold = true;' : '') + muteFlagJs() + CLEAN_JS}
         injectedJavaScript={CLEAN_JS + READER_JS + playerJs(autoplay || round > 0) + NO_PINCH_JS + SWIPE_JS + gestureJs(false) + extras.js}
         onMessage={(e) => {
           let d: Read = {};
@@ -998,9 +1199,9 @@ const FULL_JS = `
 true;
 `;
 
-function FullPlayer({ item, height, style, compact, paused }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean }) {
+function FullPlayer({ item, height, style, compact, paused, startAt }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; startAt?: number }) {
   const web = useHold(paused);
-  const extras = usePlayerExtras(item, web);
+  const extras = usePlayerExtras(item, web, paused, startAt);
   const { setIgSignedIn, update } = useStore();
   const uri = reelPage(item);
   const [state, setState] = useState<'loading' | 'playing' | 'login' | 'gone'>('loading');
@@ -1011,7 +1212,7 @@ function FullPlayer({ item, height, style, compact, paused }: { item: Item; heig
         source={{ uri }}
         style={{ backgroundColor: '#000' }}
         webviewDebuggingEnabled={__DEV__}
-        injectedJavaScriptBeforeContentLoaded={muteFlagJs() + FULL_JS}
+        injectedJavaScriptBeforeContentLoaded={(web.heldAtStart ? 'window.__rcHold = true;' : '') + muteFlagJs() + FULL_JS}
         injectedJavaScript={NO_PINCH_JS + SWIPE_JS + gestureJs(true) + extras.js}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}

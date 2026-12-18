@@ -4,7 +4,7 @@ export type IconName =
   | 'flame' | 'play' | 'check' | 'x' | 'plus' | 'search' | 'home' | 'grid' | 'layers' | 'user'
   | 'clock' | 'back' | 'spark' | 'lock' | 'ext' | 'right' | 'skip' | 'trophy' | 'eye' | 'trash'
   | 'link' | 'note' | 'inbox' | 'bulb' | 'shuffle' | 'gear' | 'download' | 'bookmark' | 'sun' | 'moon' | 'compass' | 'up'
-  | 'music' | 'heart' | 'replay' | 'calendar' | 'sparkles' | 'sound' | 'soundOff';
+  | 'music' | 'heart' | 'replay' | 'calendar' | 'sparkles' | 'sound' | 'soundOff' | 'expand' | 'shrink';
 
 type Props = { name: IconName; size?: number; color: string; fill?: boolean; stroke?: number };
 
@@ -173,6 +173,10 @@ function shapes(n: IconName, p: object) {
           <Path {...p} d="M15.5 8.5l-2 5-5 2 2-5z" />
         </>
       );
+    case 'expand':
+      return <Path {...p} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />;
+    case 'shrink':
+      return <Path {...p} d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />;
     case 'up':
       return <Path {...p} d="M6 15l6-6 6 6" />;
     case 'inbox':

@@ -1,12 +1,12 @@
-// Home, bold dark editorial: a full-bleed "Did you know?" hero, search, colourful topic tiles,
+// Home, bold dark editorial: search, newly added, compact "Did you know?" cards, colourful topic tiles,
 // then shelves of poster cards (on this day, learning, loved, pick up again). Discover lives in
 // the tab bar, with a quiet link at the end.
-import { useMemo, useState } from 'react';
-import { FlatList, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useStore } from '../store';
 import { F, useTheme } from '../theme';
 import { Icon } from '../icons';
-import { Btn, Cover, GradientFill, IconBtn, Press, Scrim, SearchBox, Section, Shelf, Title } from '../ui';
+import { Btn, CountUp, Deck, GlowCard, IconBtn, NewDot, Press, SearchBox, Section, Shelf, Stagger, Title, TopicTile } from '../ui';
 import { agoTxt, dayKey, shuffled } from '../logic';
 import { factPool, factText } from '../facts';
 import { TOPICS, topicById } from '../topics';
@@ -39,16 +39,6 @@ function greeting(): string {
   const h = new Date().getHours();
   return h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
-
-/** Rich colour pairs for topic tiles, picked by position so neighbours differ. */
-const TILE_COLOURS: [string, string][] = [
-  ['#6d4dff', '#b06bff'],
-  ['#ff4d79', '#ff9a5c'],
-  ['#0fb39a', '#38d6f5'],
-  ['#ff8a1f', '#ffd04d'],
-  ['#2e6bff', '#5ec8ff'],
-  ['#d6336c', '#8b5cf6'],
-];
 
 function watchedAgo(at: number): string {
   const m = Math.round((Date.now() - at) / 60000);
@@ -105,71 +95,34 @@ export function Home() {
     );
   }
 
-  const heroW = width;
-  const heroH = Math.round(Math.min(520, width * 1.18));
+  const cardW = Math.min(width - 84, 380);
 
   return (
-    <View style={{ gap: 30 }}>
+    <Stagger gap={30}>
       {/* Header */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View style={{ flex: 1 }}>
           <Text style={{ fontFamily: F.semi, fontSize: 12.5, letterSpacing: 1.2, color: t.muted }}>{greeting().toUpperCase()}</Text>
           <Text style={{ fontFamily: F.heavy, fontSize: 30, lineHeight: 34, letterSpacing: -0.8, color: t.ink }}>Recollect</Text>
+          {items.length ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
+              <CountUp to={items.length} style={{ fontFamily: F.bold, fontSize: 13.5, color: t.ink }} />
+              <Text style={{ fontFamily: F.medium, fontSize: 13.5, color: t.muted }}> saved</Text>
+              {fresh ? (
+                <>
+                  <Text style={{ fontFamily: F.medium, fontSize: 13.5, color: t.muted }}>{'  ·  '}</Text>
+                  <NewDot size={6} />
+                  <CountUp to={fresh} style={{ fontFamily: F.bold, fontSize: 13.5, color: '#7cf0c5' }} />
+                  <Text style={{ fontFamily: F.medium, fontSize: 13.5, color: t.muted }}> to explore</Text>
+                </>
+              ) : null}
+            </View>
+          ) : null}
         </View>
         <IconBtn icon="gear" label="Settings and import" onPress={() => setImportOpen(true)} />
       </View>
 
       <SearchBox onPress={() => setTab('search')} />
-
-      {/* Hero: today's "Did you know?" reels, full width, cover behind the words */}
-      {facts.length ? (
-        <View style={{ gap: 12, marginHorizontal: -18 }}>
-          <FlatList
-            data={facts}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(f) => String(f.id)}
-            onMomentumScrollEnd={(e) => setFactIdx(Math.round(e.nativeEvent.contentOffset.x / heroW))}
-            renderItem={({ item: f }) => (
-              <View style={{ width: heroW, paddingHorizontal: 18 }}>
-                <Press onPress={() => playReels(facts.map((x) => x.id), f.id, 'Did you know?')} scaleTo={0.985} style={{ height: heroH, borderRadius: 28, overflow: 'hidden', backgroundColor: t.surface }}>
-                  <Cover item={f} badge={false} rounded={0} style={{ width: '100%', height: '100%', aspectRatio: undefined }} />
-                  <Scrim id={`hero${f.id}`} from={0.15} strength={0.96} />
-                  <View style={{ position: 'absolute', left: 20, right: 20, bottom: 20, gap: 12 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.warmInk, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
-                        <Icon name="bulb" size={13} color="#1a1205" stroke={2.4} />
-                        <Text style={{ fontFamily: F.bold, fontSize: 11, letterSpacing: 0.8, color: '#1a1205' }}>DID YOU KNOW</Text>
-                      </View>
-                      <Text style={{ fontFamily: F.semi, fontSize: 12.5, color: 'rgba(255,255,255,0.75)' }}>
-                        {topicById(f.cats[0] ?? 'other').emoji} {topicById(f.cats[0] ?? 'other').name}
-                      </Text>
-                    </View>
-                    <Text numberOfLines={4} style={{ fontFamily: F.heavy, fontSize: 22, lineHeight: 28, letterSpacing: -0.4, color: '#fff' }}>
-                      {factText(f.caption, 220)}
-                    </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                      <Text numberOfLines={1} style={{ flex: 1, fontFamily: F.medium, fontSize: 13, color: 'rgba(255,255,255,0.7)' }}>
-                        {f.creator ? `@${f.creator}` : 'From the caption'}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, paddingHorizontal: 16, minHeight: 40 }}>
-                        <Icon name="play" size={14} color="#0b0b0d" fill />
-                        <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#0b0b0d' }}>Watch</Text>
-                      </View>
-                    </View>
-                  </View>
-                </Press>
-              </View>
-            )}
-          />
-          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6 }}>
-            {facts.map((f, i) => (
-              <View key={f.id} style={{ width: i === factIdx ? 20 : 6, height: 6, borderRadius: 3, backgroundColor: i === factIdx ? '#fff' : t.line }} />
-            ))}
-          </View>
-        </View>
-      ) : null}
 
       {added.length ? (
         <Shelf
@@ -182,41 +135,47 @@ export function Home() {
           }}
           items={added.slice(0, 15)}
           onOpen={(id) => playReels(added.map((x) => x.id), id, 'Newly added')}
-          subFor={(it) => `${explored(it) ? '' : 'New · '}${watchedAgo(it.addedAt)}`}
+          subFor={(it) => watchedAgo(it.addedAt)}
+          isFresh={(it) => !explored(it)}
         />
       ) : null}
 
-      {/* Topics: colourful tiles */}
+      {/* "Did you know?": cards that show a hook and flip over to reveal the fact */}
+      {facts.length ? (
+        <View style={{ gap: 12 }}>
+          <Section title="Did you know?" sub={`${factIdx + 1} of ${facts.length} · tap a card to reveal`} action="Play all" onAction={() => playReels(facts.map((x) => x.id), facts[factIdx]?.id ?? facts[0].id, 'Did you know?')} />
+          <Deck itemW={cardW} onIndex={setFactIdx}>
+            {facts.map((f) => (
+              <FlipFact key={f.id} item={f} w={cardW} onWatch={() => playReels(facts.map((x) => x.id), f.id, 'Did you know?')} />
+            ))}
+          </Deck>
+        </View>
+      ) : null}
+
+      {/* Topics: each a constellation that lights up as you watch */}
       <View style={{ gap: 12 }}>
         <Section title="Your topics" action="All" onAction={() => setTab('topics')} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingHorizontal: 18 }} style={{ marginHorizontal: -18 }}>
-          {topTopics.map((x, i) => {
+        <Deck itemW={160}>
+          {topTopics.map((x) => {
             const s = topicStats.get(x.id)!;
-            const [c1, c2] = TILE_COLOURS[i % TILE_COLOURS.length];
             return (
-              <Press
+              <TopicTile
                 key={x.id}
+                id={x.id}
+                emoji={x.emoji}
+                name={x.name}
+                n={s.n}
+                done={s.done}
+                w={160}
+                h={214}
                 onPress={() => {
                   setTab('topics');
                   openTopic(x.id);
                 }}
-                scaleTo={0.95}
-                style={{ width: 148, height: 168, borderRadius: 22, overflow: 'hidden', padding: 14, justifyContent: 'space-between' }}
-              >
-                <GradientFill id={`tile-${x.id}`} from={c1} to={c2} />
-                <Text style={{ fontSize: 28 }}>{x.emoji}</Text>
-                <View style={{ gap: 2 }}>
-                  <Text numberOfLines={2} style={{ fontFamily: F.heavy, fontSize: 16, lineHeight: 20, letterSpacing: -0.2, color: '#fff' }}>
-                    {x.name}
-                  </Text>
-                  <Text style={{ fontFamily: F.semi, fontSize: 11.5, color: 'rgba(255,255,255,0.8)' }}>
-                    {s.done}/{s.n} seen
-                  </Text>
-                </View>
-              </Press>
+              />
             );
           })}
-        </ScrollView>
+        </Deck>
       </View>
 
       {recent.length ? (
@@ -247,17 +206,18 @@ export function Home() {
       ) : null}
 
       {notes.length ? (
-        <Press label="What I've learned" onPress={() => setJournalOpen(true)} scaleTo={0.98} style={{ borderRadius: 24, overflow: 'hidden', padding: 20, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <GradientFill id="journal" from="#2a1d63" to="#5b1f4a" />
-          <Text style={{ fontSize: 34 }}>📓</Text>
+        <GlowCard id="journal" tint="#c084fc" watermark="📓" markSize={86} label="What I've learned" onPress={() => setJournalOpen(true)} scaleTo={0.98} style={{ padding: 20, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.28)', alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 22 }}>📓</Text>
+          </View>
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: F.heavy, fontSize: 20, color: '#fff', letterSpacing: -0.3 }}>What I've learned</Text>
-            <Text style={{ fontFamily: F.medium, fontSize: 13, color: 'rgba(255,255,255,0.75)', marginTop: 2 }}>
+            <Text style={{ fontFamily: F.medium, fontSize: 13, color: t.muted, marginTop: 2 }}>
               {notes.length} note{notes.length === 1 ? '' : 's'} from {noteReels} reel{noteReels === 1 ? '' : 's'}
             </Text>
           </View>
           <Icon name="right" size={22} color="#fff" stroke={2.2} />
-        </Press>
+        </GlowCard>
       ) : null}
 
       {memory.list.length ? (
@@ -291,14 +251,18 @@ export function Home() {
 
 
       {/* A quiet way into Discover at the end; the tab bar is the main way in. */}
-      <Press
+      <GlowCard
+        id="discover"
+        tint="#5ec8ff"
+        watermark="🧭"
+        markSize={110}
         label="Discover"
         onPress={() => {
           setDiscoverTopic(null);
           setTab('discover');
         }}
         scaleTo={0.98}
-        style={{ borderRadius: 24, backgroundColor: t.surface, padding: 20, gap: 14 }}
+        style={{ padding: 20, gap: 14 }}
       >
         <Text style={{ fontFamily: F.heavy, fontSize: 22, lineHeight: 27, letterSpacing: -0.5, color: t.ink }}>
           {fresh ? `${fresh.toLocaleString('en-IN')} saves you haven't seen here yet` : 'Swipe through everything you saved'}
@@ -307,7 +271,79 @@ export function Home() {
           <Icon name="compass" size={16} color="#0b0b0d" stroke={2.2} />
           <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#0b0b0d' }}>Keep exploring</Text>
         </View>
-      </Press>
+      </GlowCard>
+    </Stagger>
+  );
+}
+
+/** The hook: the first sentence when it's short and something follows, else the first few words. */
+function hookOf(text: string): string {
+  // Sentence ends, but not after abbreviations like Mr. Dr. e.g.
+  const parts = text.split(/(?<!\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|vs|etc|e\.g|i\.e|No|Rs))(?<=[.?!])\s+/);
+  if (parts.length > 1 && parts[0].length >= 25 && parts[0].length <= 80) return parts[0];
+  const w = text.split(' ');
+  return w.length <= 8 ? text : w.slice(0, 7).join(' ').replace(/[,;:.]$/, '') + '…';
+}
+
+/**
+ * A "Did you know?" card that shows only the hook. Tap it and it flips over in 3D to reveal the
+ * fact and a Watch button; tap the back to flip it again.
+ */
+function FlipFact({ item, w, onWatch }: { item: Item; w: number; onWatch: () => void }) {
+  const t = useTheme();
+  const tp = topicById(item.cats[0] ?? 'other');
+  const fact = factText(item.caption, 120);
+  const hook = hookOf(fact);
+  const v = useRef(new Animated.Value(0)).current;
+  const open = useRef(false);
+  const flip = () => {
+    open.current = !open.current;
+    Animated.spring(v, { toValue: open.current ? 1 : 0, friction: 8, tension: 40, useNativeDriver: true }).start();
+  };
+  const side = (from: number) => ({
+    backfaceVisibility: 'hidden' as const,
+    opacity: v.interpolate({ inputRange: [0, 0.5, 0.501, 1], outputRange: from === 0 ? [1, 1, 0, 0] : [0, 0, 1, 1] }),
+    transform: [
+      { perspective: 1000 },
+      { rotateY: v.interpolate({ inputRange: [0, 1], outputRange: from === 0 ? ['0deg', '180deg'] : ['-180deg', '0deg'] }) },
+    ],
+  });
+  const top = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Icon name="bulb" size={14} color={t.warmInk} stroke={2.4} />
+      <Text numberOfLines={1} style={{ flex: 1, fontFamily: F.semi, fontSize: 12, color: t.muted }}>
+        {tp.emoji} {tp.name}
+      </Text>
+    </View>
+  );
+  return (
+    <View style={{ width: w, height: 172 }}>
+      <Animated.View style={[StyleSheet.absoluteFill, side(0)]}>
+        <GlowCard id={`ff${item.id}`} tint="" onPress={flip} scaleTo={0.97} style={{ flex: 1, padding: 16, justifyContent: 'space-between' }}>
+          {top}
+          <Text numberOfLines={3} style={{ fontFamily: F.heavy, fontSize: 19, lineHeight: 24, letterSpacing: -0.4, color: t.ink }}>
+            {hook}
+          </Text>
+          <Text style={{ fontFamily: F.semi, fontSize: 12, letterSpacing: 0.4, color: t.muted }}>Tap to reveal  ↻</Text>
+        </GlowCard>
+      </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, side(1)]}>
+        <GlowCard id={`fb${item.id}`} tint="" onPress={flip} scaleTo={0.98} style={{ flex: 1, padding: 16, justifyContent: 'space-between' }}>
+          {top}
+          <Text numberOfLines={4} style={{ fontFamily: F.bold, fontSize: 15, lineHeight: 20, color: t.ink }}>
+            {fact}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text numberOfLines={1} style={{ flex: 1, fontFamily: F.medium, fontSize: 12, color: t.muted }}>
+              {item.creator ? `@${item.creator}` : 'From the caption'}
+            </Text>
+            <Press onPress={onWatch} scaleTo={0.94} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderRadius: 999, paddingHorizontal: 14, minHeight: 36 }}>
+              <Icon name="play" size={11} color="#0b0b0d" fill />
+              <Text style={{ fontFamily: F.bold, fontSize: 12.5, color: '#0b0b0d' }}>Watch</Text>
+            </Press>
+          </View>
+        </GlowCard>
+      </Animated.View>
     </View>
   );
 }

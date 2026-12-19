@@ -61,7 +61,7 @@ export function Detail({ id, playerAway }: { id: number; playerAway?: boolean })
         </View>
       </View>
 
-      {it.shortcode ? <Embed item={it} height={Math.max(380, Math.min(620, height * 0.64))} autoplay paused={playerAway} /> : <Cover item={it} style={{ width: '60%', alignSelf: 'center' }} />}
+      {it.shortcode ? <Embed item={it} height={Math.max(380, Math.min(620, height * 0.64))} autoplay paused={playerAway && !it.listen} /> : <Cover item={it} style={{ width: '60%', alignSelf: 'center' }} />}
 
       <View style={{ gap: 6 }}>
         <Text style={{ fontFamily: F.heavy, fontSize: 24, lineHeight: 30, letterSpacing: -0.4, color: t.ink }}>{displayTitle(it)}</Text>

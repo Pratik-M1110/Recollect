@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { useStore } from '../store';
 import { alpha, F, useTheme } from '../theme';
 import { Icon } from '../icons';
-import { Card, glass, GradientFill, Press } from '../ui';
+import { Card, glass, Press } from '../ui';
 import * as db from '../db';
 import type { ChatMsg, Item } from '../db';
 import { ListenCard } from './ListenCard';
@@ -93,8 +93,7 @@ export function LearnPanel({ item }: { item: Item }) {
             </Pressable>
           </View>
           <Press label="Mark absorbed" onPress={() => { setLearn(item.id, 2); showToast('Absorbed ✓ Nice.'); }} style={st.smallBtn}>
-            <GradientFill from={t.accent} to={t.accent2} radius={999} id="absorb" />
-            <Text style={{ fontFamily: F.bold, fontSize: 13.5, color: '#fff' }}>Absorbed ✓</Text>
+            <Text style={{ fontFamily: F.bold, fontSize: 13.5, color: '#0b0b0d' }}>Absorbed ✓</Text>
           </Press>
         </View>
       ) : (
@@ -129,8 +128,7 @@ export function LearnPanel({ item }: { item: Item }) {
               Add your Claude API key in Settings to summarise reels and ask questions about them.
             </Text>
             <Press label="Open Settings" onPress={() => setImportOpen(true)} style={[st.smallBtn, { alignSelf: 'flex-start' }]}>
-              <GradientFill from={t.accent} to={t.accent2} radius={999} id="opensettings" />
-              <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#fff' }}>Open Settings</Text>
+              <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#0b0b0d' }}>Open Settings</Text>
             </Press>
           </View>
         ) : (
@@ -190,8 +188,7 @@ export function LearnPanel({ item }: { item: Item }) {
 
             {!chat.some((m) => m.kind === 'summary') ? (
               <Press label="Summarise" disabled={busy} onPress={() => send('summary', SUMMARY_ASK)} style={[st.smallBtn, { alignSelf: 'flex-start', opacity: busy ? 0.5 : 1 }]}>
-                <GradientFill from={t.accent} to={t.accent2} radius={999} id="summarise" />
-                <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#fff' }}>✨ Summarise</Text>
+                <Text style={{ fontFamily: F.bold, fontSize: 14, color: '#0b0b0d' }}>✨ Summarise</Text>
               </Press>
             ) : null}
 
@@ -206,7 +203,7 @@ export function LearnPanel({ item }: { item: Item }) {
                 style={{ flex: 1, fontFamily: F.regular, fontSize: 15, color: t.ink, maxHeight: 120, paddingVertical: 10 }}
               />
               <Press label="Send" disabled={busy || !ask.trim()} onPress={() => send('chat', ask)} scaleTo={0.85} style={[st.send, { backgroundColor: ask.trim() && !busy ? t.accent : alpha(t.accent, 0.3) }]}>
-                <Icon name="up" size={20} color="#fff" stroke={2.4} />
+                <Icon name="up" size={20} color="#0b0b0d" stroke={2.4} />
               </Press>
             </View>
           </>
@@ -248,7 +245,7 @@ export function LearnPanel({ item }: { item: Item }) {
             scaleTo={0.85}
             style={[st.send, { backgroundColor: draft.trim() ? t.accent : alpha(t.accent, 0.3) }]}
           >
-            <Icon name="check" size={20} color="#fff" stroke={2.4} />
+            <Icon name="check" size={20} color="#0b0b0d" stroke={2.4} />
           </Press>
         </View>
       </View>
@@ -258,7 +255,7 @@ export function LearnPanel({ item }: { item: Item }) {
 
 const st = StyleSheet.create({
   learnBtn: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, minHeight: 64 },
-  smallBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 16, borderRadius: 999, overflow: 'hidden' },
+  smallBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 16, borderRadius: 999, overflow: 'hidden', backgroundColor: '#ffffff' },
   model: { minHeight: 36, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, justifyContent: 'center' },
   bubbleMe: { alignSelf: 'flex-end', maxWidth: '88%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, borderBottomRightRadius: 6 },
   bubbleAi: { alignSelf: 'stretch', padding: 14, borderRadius: 18, borderTopLeftRadius: 6, borderWidth: 1 },

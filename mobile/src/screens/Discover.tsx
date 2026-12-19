@@ -178,6 +178,8 @@ export function Discover() {
           queue={queue}
           onExitFull={backFromFull}
           active={i === index && detailId == null && tab === 'discover'}
+          // The reels just above and below load too, paused and silent, so they start the moment you scroll to them.
+          near={i === index + 1 && detailId == null && tab === 'discover'}
           signedIn={igSignedIn}
           first={i === 0}
           why={p.why}
@@ -228,7 +230,7 @@ export function Discover() {
           windowSize={5}
           initialNumToRender={3}
           maxToRenderPerBatch={3}
-          removeClippedSubviews
+          removeClippedSubviews={false} // off-screen cards stay attached, so the next reel really loads
           onViewableItemsChanged={onViewable}
           viewabilityConfig={{ itemVisiblePercentThreshold: 75 }}
           ListEmptyComponent={
@@ -295,6 +297,7 @@ function ReelPage({
   queue,
   onExitFull,
   active,
+  near,
   signedIn,
   first,
   why,
@@ -311,6 +314,7 @@ function ReelPage({
   queue: number[];
   onExitFull: (id: number) => void;
   active: boolean;
+  near: boolean;
   signedIn: boolean;
   first: boolean;
   why?: string;
@@ -342,8 +346,8 @@ function ReelPage({
   return (
     <View style={{ height: cardH }}>
       <View style={{ height: playerH, marginHorizontal: 12 }}>
-        {active && canPlay ? (
-          <Embed item={it} height={playerH} autoplay compact queue={queue} onExitFull={onExitFull} />
+        {(active || near) && canPlay ? (
+          <Embed item={it} height={playerH} autoplay compact paused={!active} queue={queue} onExitFull={onExitFull} />
         ) : (
           <Pressable onPress={onDetails} style={{ height: playerH, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
             <Cover item={it} badge={false} rounded={0} style={{ height: playerH, aspectRatio: undefined, width: '100%' }} />

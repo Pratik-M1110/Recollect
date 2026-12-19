@@ -77,7 +77,7 @@ export function SaveSheet() {
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: F.heavy, fontSize: 22, color: t.ink }}>{sheet.existed ? 'Already saved' : 'Saved'}</Text>
             <Text numberOfLines={1} style={{ fontFamily: F.regular, fontSize: 14, color: t.muted }}>
-              {sheet.existed ? `You saved this ${agoTxt(item.savedAt)} · moved to Newly added` : item.title || capLine || 'Recollect will sort it by topic'}
+              {sheet.existed ? `You saved this ${agoTxt(item.savedAt)} · moved to Newly added` : item.title || capLine || 'Stored on your phone'}
             </Text>
           </View>
         </View>
@@ -109,6 +109,11 @@ export function SaveSheet() {
           style={[st.note, { backgroundColor: t.bg, borderColor: t.line, color: t.ink }]}
         />
 
+        {!sheet.existed ? (
+          <Text style={{ fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: t.muted }}>
+            Safe to go back now. {item.thumb ? '' : 'The cover, caption and topic fill in by themselves, now or the next time you open Recollect.'}
+          </Text>
+        ) : null}
         <Btn label={holding ? 'Done' : 'Back to Instagram'} onPress={() => finish(true)} />
         {sheet.fromShare ? (
           <Pressable onPress={() => finish(false)} hitSlop={8} style={{ alignItems: 'center', minHeight: 44, justifyContent: 'center' }}>

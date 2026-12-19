@@ -13,6 +13,47 @@ export function captionLine(caption: string): string {
   return '';
 }
 
+const EMOJI = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu;
+const CTA = /\b(comment|dm|follow|link in (my )?bio|save (this|it)|share (this|it)|tag (a|your)|like (this|the post)|read the caption|before we start)\b/i;
+const CTA_LEAD = /^.*?\b(?:comment|dm)\b\s*["“'‘]?[\w-]*["”'’]?\s*(?:(?:and|&|aur)\s*)?(?:(?:i['’]?ll|i will|we['’]?ll|to)\s*)?(?:(?:send|dm|get|receive)\s*)?(?:(?:you|u)\s*)?(?:the\s+)?(?:link\s+(?:to|for)\s+)?/i;
+const LIGHT = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'for', 'in', 'on', 'with', 'is', 'are', 'by', 'at', 'from', 'your', 'my', 'this', 'that', 'pe', 'ka', 'ki', 'ke', 'se', 'aur', 'hai', 'me']);
+
+/**
+ * A short, calm headline for a card: the first real sentence of the caption without emojis,
+ * hashtags, mentions or calls to action, cut to a few words. Falls back to the full title.
+ */
+export function headline(it: Item, words = 6): string {
+  const picked: string[] = [];
+  const pick = (text: string): string => {
+    for (const raw of text.split(/\n|(?<=[.!?|•])\s+|\s[-–—:]\s/)) {
+      const line = raw.replace(/#[^\s#]+/g, '').replace(/(^|\s)@[A-Za-z0-9._]+/g, '$1').replace(EMOJI, '').replace(/\s+/g, ' ').replace(/^[\s\W_]+|[\s,;:–—-]+$/g, '').trim();
+      if (line.replace(/[\s\W_\d]/g, '').length < 6) continue;
+      if (CTA.test(line)) {
+        // "Comment GIT and I'll send you the free roadmap" → "The free roadmap"
+        const rest = line.replace(CTA_LEAD, '').replace(/^[\s\W_]+/, '').trim();
+        if (rest.split(' ').length >= 3 && !CTA.test(rest)) {
+          picked.push(rest.charAt(0).toUpperCase() + rest.slice(1));
+        }
+        continue;
+      }
+      const w = line.split(' ');
+      if (w.length <= words + 1) return line.replace(/[.!]$/, '');
+      const cut = w.slice(0, words);
+      while (cut.length > 3 && LIGHT.has(cut[cut.length - 1].toLowerCase())) cut.pop();
+      return cut.join(' ').replace(/[,;:.]$/, '') + '…';
+    }
+    return '';
+  };
+  const shorten = (line: string) => {
+    const w = line.split(' ');
+    if (w.length <= words + 1) return line.replace(/[.!]$/, '');
+    const cut = w.slice(0, words);
+    while (cut.length > 3 && LIGHT.has(cut[cut.length - 1].toLowerCase())) cut.pop();
+    return cut.join(' ').replace(/[,;:.]$/, '') + '…';
+  };
+  return pick(it.title.trim()) || pick(it.caption) || pick(it.note) || (picked[0] ? shorten(picked[0]) : '') || (it.caption.trim() && it.creator ? `Reel by @${it.creator}` : displayTitle(it));
+}
+
 export function displayTitle(it: Item): string {
   if (it.title.trim()) return it.title.trim();
   const fromCaption = captionLine(it.caption);
@@ -209,7 +250,12 @@ export function search(items: Item[], q: string): SearchResult {
       let best = 0;
       for (const [k, a] of alts[i].entries()) {
         const wt = k === 0 ? 1 : 0.6;
-        const pref = (set: Set<string>) => set.has(a) || (a.length >= 4 && [...set].some((t) => t.startsWith(a)));
+        const pref = (set: Set<string>) => {
+          if (set.has(a)) return true;
+          if (a.length < 4) return false;
+          for (const t of set) if (t.startsWith(a)) return true;
+          return false;
+        };
         let s = 0;
         if (pref(d.title)) (s += 3, why.add('title'));
         if (pref(d.note)) (s += 3, why.add('your note'));

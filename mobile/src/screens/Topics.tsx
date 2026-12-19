@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 import { useStore } from '../store';
 import { F, useTheme } from '../theme';
-import { Btn, Chip, Cover, Grid, IconBtn, Press, Scrim, Title } from '../ui';
+import { Btn, Chip, Grid, IconBtn, Title, TopicTile } from '../ui';
 import { shuffled, topicCounts } from '../logic';
 import { ALL_TOPICS, topicById } from '../topics';
 
@@ -26,17 +26,6 @@ function TopicList() {
     return m;
   }, [items, explored]);
   const topics = ALL_TOPICS.filter((x) => counts[x.id]).sort((a, b) => Number(a.id === 'other') - Number(b.id === 'other') || (counts[b.id] ?? 0) - (counts[a.id] ?? 0));
-  const preview = useMemo(() => {
-    const m = new Map<string, typeof items>();
-    for (const it of items) {
-      const c = it.cats[0];
-      if (!c) continue;
-      const arr = m.get(c) ?? [];
-      if (arr.length < 3) arr.push(it);
-      m.set(c, arr);
-    }
-    return m;
-  }, [items]);
 
   const tileW = (width - 36 - 12) / 2;
   return (
@@ -47,25 +36,8 @@ function TopicList() {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {topics.map((x) => {
-          const cover = (preview.get(x.id) ?? []).find((it) => it.thumb);
-          const pct = Math.round(((done[x.id] ?? 0) / counts[x.id]) * 100);
           return (
-            <Press key={x.id} label={x.name} onPress={() => openTopic(x.id)} scaleTo={0.96} style={{ width: tileW, height: tileW * 1.25, borderRadius: 22, overflow: 'hidden', backgroundColor: t.surface }}>
-              {cover ? <Cover item={cover} badge={false} rounded={0} style={{ width: '100%', height: '100%', aspectRatio: undefined, opacity: 0.85 }} /> : null}
-              <Scrim id={`tp-${x.id}`} from={0.1} strength={0.95} />
-              <View style={{ position: 'absolute', left: 12, right: 12, bottom: 12, gap: 6 }}>
-                <Text style={{ fontSize: 26 }}>{x.emoji}</Text>
-                <Text numberOfLines={2} style={{ fontFamily: F.heavy, fontSize: 16, lineHeight: 20, letterSpacing: -0.2, color: '#fff' }}>
-                  {x.name}
-                </Text>
-                <Text style={{ fontFamily: F.semi, fontSize: 12, color: 'rgba(255,255,255,0.75)' }}>
-                  {counts[x.id]} reels · {done[x.id] ?? 0} seen
-                </Text>
-                <View style={{ height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.18)', overflow: 'hidden' }}>
-                  <View style={{ width: `${pct}%`, height: '100%', backgroundColor: '#fff' }} />
-                </View>
-              </View>
-            </Press>
+            <TopicTile key={x.id} id={x.id} emoji={x.emoji} name={x.name} n={counts[x.id]} done={done[x.id] ?? 0} w={tileW} h={Math.round(tileW * 1.3)} onPress={() => openTopic(x.id)} />
           );
         })}
       </View>

@@ -28,7 +28,7 @@ const LIGHT = {
 
 export type Theme = typeof LIGHT;
 
-// Bold dark editorial: near-black, solid surfaces, white type, one violet→pink accent.
+// Bold dark editorial: near-black, solid glass surfaces, white type, one soft ice-blue accent (like the star sky).
 const DARK: Theme = {
   dark: true,
   bg: '#050506',
@@ -38,20 +38,20 @@ const DARK: Theme = {
   ink2: '#d6d6dc',
   muted: '#8d8d97',
   line: '#26262c',
-  accent: '#8b6cff',
-  accentSoft: '#1f1a3a',
-  onAccent: '#ffffff',
+  accent: '#8fb0ff',
+  accentSoft: '#141a2a',
+  onAccent: '#0b0b0d',
   ok: '#3ddc84',
   warm: '#1c1710',
   warmInk: '#ffc24b',
-  soft: ['#1f1a3a', '#2a1422', '#11281d', '#2a1d0e', '#1a1f33', '#0f2730', '#29230e', '#221f1c'],
+  soft: ['#16181d', '#1a1c22', '#15191c', '#1b1a1a', '#171a21', '#14191b', '#1a1a18', '#19181b'],
   // "glass" is now a solid card surface with a hairline edge (kept as names so every screen follows).
   glass: '#131316',
   glassStrong: '#0b0b0d',
-  glassLine: 'rgba(255,255,255,0.07)',
-  glassEdge: 'rgba(255,255,255,0.07)',
-  glow: ['#8b6cff', '#ff5c93', '#ffb547'],
-  accent2: '#ff5c93',
+  glassLine: 'rgba(255,255,255,0.06)',
+  glassEdge: 'rgba(255,255,255,0.06)',
+  glow: ['#8fb0ff', '#cfe0ff', '#ffffff'],
+  accent2: '#8fb0ff',
 };
 
 export type ThemeMode = 'system' | 'light' | 'dark';

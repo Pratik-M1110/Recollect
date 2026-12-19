@@ -144,3 +144,11 @@ export function assignTopics(items: Assignable[]): { id: number; cats: string[];
   }
   return out;
 }
+
+/** A muted accent per topic: the soft glow on its cards and the colour of its progress bar. */
+export const TOPIC_TINT: Record<string, string> = {
+  dsa: '#7c8cff', jobs: '#e0a458', interview: '#c084fc', ai: '#8b7bff', websites: '#4fb3d9', webdev: '#f472b6',
+  backend: '#60a5fa', devops: '#38bdf8', opensource: '#a3a3b5', code: '#6ee7b7', security: '#f87171', money: '#facc15',
+  business: '#fb923c', govt: '#94a3b8', health: '#4ade80', mindset: '#f0abfc', travel: '#2dd4bf', gadgets: '#fda4af', fun: '#fde68a',
+};
+export const tintFor = (id: string): string => TOPIC_TINT[id] ?? '#8b8b9a';

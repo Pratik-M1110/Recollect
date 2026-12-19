@@ -25,6 +25,8 @@ const PENALTY: [RegExp, number][] = [
   [/\b(link in (my )?bio|dm me|follow (me )?for (more|part))\b/i, 1.5],
   [/\b(hiring|we are hiring|apply now|job opening|vacancy)\b/i, 2],
   [/\b(giveaway|discount code|use code|sponsored|ad)\b/i, 1.5],
+  [/\b[Cc]omment\s+((karo|kar do|kare|kijiye|below|the word)\s+)?["“'‘]?[A-Z]{2,}\b|\bDM\b|\b(comment|dm) (karo|kar do|kijiye|kare)\b/, 2.5],
+  [/\b(before we start|i'll (teach|send|show) you|save (this|it) for later|part \d+)\b/i, 2],
   [/\b(read the caption|underground|secret (ai |websites?|tools?)|won'?t find anywhere|mind[- ]?blowing)\b/i, 2],
 ];
 
@@ -35,10 +37,13 @@ export function factText(caption: string, max = 300): string {
     const line = raw
       .replace(/#[^\s#]+/g, '')
       .replace(/(^|\s)@[A-Za-z0-9._]+/g, '$1')
+      .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (line.replace(/[\s\W_]/g, '').length < 3) continue;
     if (/^(follow|like|share|save|comment|tag)\b/i.test(line) && line.length < 60) continue;
+    // Calls to action ("Comment HOW and I'll send…", "Before we start…") are not facts.
+    if (/\b[Cc]omment\s+((karo|kar do|kare|kijiye|below|the word)\s+)?["“'‘]?[A-Z]{2,}\b|\bDM\b|\b(comment|dm) (karo|kar do|kijiye|kare)\b/.test(line) || /^before we start\b/i.test(line)) continue;
     if (/^read the caption\W*$/i.test(line.replace(/[^\w\s]/g, '').trim())) continue;
     lines.push(line);
     if (lines.join(' ').length > max) break;

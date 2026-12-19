@@ -18,6 +18,8 @@ const HISTORY_MAX = 500;
 
 type Store = {
   ready: boolean;
+  /** The database is open: a shared reel can be saved even before everything else has loaded. */
+  dbOpen: boolean;
   items: Item[];
   byId: (id: number) => Item | undefined;
   tab: Tab;
@@ -90,6 +92,7 @@ export function useStore(): Store {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [dbOpen, setDbOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [tab, setTabState] = useState<Tab>('home');
   const [detailId, setDetailId] = useState<number | null>(null);
@@ -135,6 +138,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     (async () => {
       await db.initDb();
+      setDbOpen(true);
       let it = await reload();
       setThemeModeState(await db.kvGet<ThemeMode>('theme', 'system'));
       setSeen(new Set(await db.kvGet<number[]>('seen', [])));
@@ -177,10 +181,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (t !== 'topics') setTopicOpen(null);
   }, []);
 
+  // Saving is written to the phone first, in a few milliseconds, with nothing else in the way
+  // (no network, no reloading the whole library), so leaving right after sharing never loses it.
+  // Caption, cover and topic are filled in afterwards, now or the next time the app is open.
   const save = useCallback(
-    async (shared: ParsedShare, source: string) => {
-      // Instagram's short "/share/<id>" links: follow them to the real reel first.
-      const p = (shared.kind === 'link' && isShareLink(shared.url) && (await resolveShareLink(shared.url))) || shared;
+    async (p: ParsedShare, source: string) => {
       const existing = await db.findByKey(p.key);
       if (existing) {
         const at = Date.now();
@@ -188,10 +193,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setItems((prev) => prev.map((i) => (i.id === existing.id ? { ...i, addedAt: at } : i)));
         return { item: { ...existing, addedAt: at }, existed: true };
       }
-      const item = await db.insertItem({ ...p, source });
-      await db.setTopicsMany([{ id: item.id, cats: ['other'], filedBy: '' }]);
-      await reload();
-      return { item: { ...item, cats: ['other'] }, existed: false };
+      const inserted = await db.insertItem({ ...p, source });
+      await db.setTopicsMany([{ id: inserted.id, cats: ['other'], filedBy: '' }]);
+      const item = { ...inserted, cats: ['other'] };
+      setItems((prev) => (prev.some((i) => i.id === item.id) ? prev : [item, ...prev]));
+      reload().catch(() => {});
+      // Instagram's short "/share/<id>" links: find the real reel now that it's safely saved.
+      if (p.kind === 'link' && isShareLink(p.url)) {
+        (async () => {
+          const r = await resolveShareLink(p.url);
+          if (!r) return; // offline: tried again at the next start
+          if ((await db.resolveLinkItem(item.id, r)) === 'merged') {
+            const ex = await db.findByKey(r.key);
+            if (ex) setSheet((sh) => (sh && sh.itemId === item.id ? { ...sh, itemId: ex.id, existed: true } : sh));
+          }
+          await reload();
+        })().catch(() => {});
+      }
+      return { item, existed: false };
     },
     [reload],
   );
@@ -331,6 +350,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(
     () => ({
       ready,
+      dbOpen,
       items,
       byId,
       tab,
@@ -386,7 +406,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     // byId reads a ref; items in deps keeps consumers fresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
+    [ready, dbOpen, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

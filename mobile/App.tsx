@@ -1,8 +1,8 @@
 // Recollect: save Instagram reels in one tap, find them again by what they were about.
 import { Freeze } from 'react-freeze';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Easing, Pressable, ScrollView, StyleSheet, Text, useColorScheme, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, AppState, BackHandler, Easing, Pressable, ScrollView, StyleSheet, Text, useColorScheme, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShareIntent } from 'expo-share-intent';
@@ -13,7 +13,7 @@ import { HankenGrotesk_400Regular, HankenGrotesk_500Medium, HankenGrotesk_600Sem
 import { StoreProvider, useStore, type Tab } from './src/store';
 import { F, ThemeProvider, themeFor, useTheme } from './src/theme';
 import { Icon, type IconName } from './src/icons';
-import { Aurora, GradientFill } from './src/ui';
+import { Aurora, setAmbient, skyScroll } from './src/ui';
 import { parseShare } from './src/instagram';
 import { Enricher, IgLogin, useZooming } from './src/embed';
 import { Home } from './src/screens/Home';
@@ -60,9 +60,31 @@ function Themed({ children }: { children: React.ReactNode }) {
 function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { ready, tab, setTab, detailId, closeDetail, sheet, setSheet, save, showToast, topicOpen, openTopic, addOpen, setAddOpen } = useStore();
+  const { ready, dbOpen, tab, setTab, detailId, closeDetail, sheet, setSheet, save, showToast, topicOpen, openTopic, addOpen, setAddOpen } = useStore();
   const { hasShareIntent, shareIntent, resetShareIntent, error } = useShareIntent();
   const homeRef = useRef<ScrollViewInstance>(null);
+  // Decorative loops run only when they can be seen: app in front, a screen that shows the sky,
+  // and a touch in the last 12 seconds. Any touch wakes them again.
+  const lastTouch = useRef(Date.now());
+  const [idle, setIdle] = useState(false);
+  const [active, setActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => setActive(s === 'active'));
+    const iv = setInterval(() => {
+      if (Date.now() - lastTouch.current > 12000) setIdle(true);
+    }, 3000);
+    return () => {
+      sub.remove();
+      clearInterval(iv);
+    };
+  }, []);
+  const wake = useCallback(() => {
+    lastTouch.current = Date.now();
+    setIdle(false);
+  }, []);
+  useEffect(() => setAmbient(active && !idle && tab !== 'discover' && detailId == null), [active, idle, tab, detailId]);
+  // Home scroll drives the star sky on the native thread, so scrolling never waits on JavaScript.
+  const onHomeScroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: skyScroll } } }], { useNativeDriver: true }), []);
   const { height: winH } = useWindowDimensions();
   const [playerAway, setPlayerAway] = useState(false);
   const searchRef = useRef<ScrollViewInstance>(null);
@@ -86,9 +108,10 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
   const detailScrollRef = useRef<ScrollViewInstance>(null);
   const zoomLock = useZooming();
 
-  // Incoming share from Instagram → save immediately, then show the save card.
+  // Incoming share from Instagram → save immediately (as soon as the database is open, without
+  // waiting for the rest of the app to load), then show the save card.
   useEffect(() => {
-    if (!ready || !hasShareIntent) return;
+    if (!dbOpen || !hasShareIntent) return;
     (async () => {
       console.log('RECOLLECT_SHARE ' + JSON.stringify(shareIntent));
       const parsed = parseShare(shareIntent.text, shareIntent.webUrl);
@@ -102,7 +125,7 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
       setSheet({ itemId: item.id, existed, fromShare: true });
     })().catch((e) => console.error('share failed', e));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, hasShareIntent]);
+  }, [dbOpen, hasShareIntent]);
 
   useEffect(() => {
     if (error) console.warn('share intent error', error);
@@ -130,9 +153,13 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
 
   if (!fontsLoaded || !ready) {
     return (
-      <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-        <ActivityIndicator color={t.accent} />
-        <Text style={{ color: t.muted }}>Sorting your saves…</Text>
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+          <ActivityIndicator color={t.accent} />
+          <Text style={{ color: t.muted }}>{hasShareIntent || sheet ? 'Saving your reel…' : 'Sorting your saves…'}</Text>
+        </View>
+        {/* A share is confirmed right away, even while the rest of the app is still loading. */}
+        {fontsLoaded && sheet ? <SaveSheet /> : null}
       </View>
     );
   }
@@ -140,13 +167,13 @@ function Shell({ fontsLoaded }: { fontsLoaded: boolean }) {
   const content = { paddingTop: insets.top + 12, paddingHorizontal: 18, paddingBottom: 110 + insets.bottom };
 
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
+    <View style={{ flex: 1, backgroundColor: t.bg }} onTouchStart={wake}>
       <Aurora />
       <StatusBar style="light" />
       <Pane on={tab === 'home'}>
-        <ScrollView ref={homeRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <Animated.ScrollView ref={homeRef} contentContainerStyle={content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEventThrottle={16} onScroll={onHomeScroll}>
           <Home />
-        </ScrollView>
+        </Animated.ScrollView>
       </Pane>
       {visited.has('discover') ? (
         <Pane on={tab === 'discover'} style={{ bottom: TAB_H + TAB_GAP + Math.max(insets.bottom, 8) }}>
@@ -249,9 +276,7 @@ function TabBar({ onReselect }: { onReselect: (k: Tab) => void }) {
         const on = tab === k;
         return (
           <Pressable key={k} onPressIn={() => (on ? onReselect(k) : setTab(k))} style={st.tab} accessibilityLabel={label}>
-            <View style={{ position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2, overflow: 'hidden', opacity: on ? 1 : 0 }}>
-              <GradientFill id={`tab-${k}`} from={t.accent} to={t.accent2} />
-            </View>
+            <View style={{ position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2, backgroundColor: '#ffffff', opacity: on ? 1 : 0 }} />
             <Icon name={icon} color={on ? '#fff' : t.muted} stroke={on ? 2.3 : 1.8} />
             <Text style={{ fontFamily: on ? F.bold : F.medium, fontSize: 11.5, color: on ? '#fff' : t.muted }}>{label}</Text>
           </Pressable>

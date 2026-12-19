@@ -77,7 +77,7 @@ const READER_JS = `
 true;
 `;
 
-type Read = { muted?: number; hlock?: number; user?: string; caption?: string; img?: string; blocked?: boolean; gone?: boolean; ok?: boolean; dump?: string; ended?: boolean; tick?: [number, number, number, number, number] };
+type Read = { muted?: number; hlock?: number; sidecar?: number; vpage?: number; user?: string; caption?: string; img?: string; blocked?: boolean; gone?: boolean; ok?: boolean; dump?: string; ended?: boolean; tick?: [number, number, number, number, number] };
 
 // Where each reel was last playing, so full screen opens at the same moment and closing it
 // comes back to where full screen got to.
@@ -280,7 +280,9 @@ const CLEAN_JS = `
     '.Header,.HoverCard,.Feedback,.SocialProof,.Caption,.Footer,.CaptionComments{display:none!important}' +
     '.Content.EmbedFrame{position:fixed!important;top:0;left:0;right:0;bottom:0;height:100vh!important;padding:0!important;background:#000!important}' +
     '.EmbeddedMedia,.EmbedVideo,.EmbedVideo>div,.EmbedVideo>div>div{position:absolute!important;inset:0!important;height:100%!important;width:100%!important;padding:0!important}' +
-    '.EmbeddedMediaImage,video{width:100%!important;height:100%!important;object-fit:contain!important;background:#000!important}';
+    '.EmbeddedMediaImage,video{width:100%!important;height:100%!important;object-fit:contain!important;background:#000!important}' +
+    // Multi-photo posts keep their own height: centre them on the screen instead of at the top.
+    '.EmbedSidecar{position:absolute!important;top:50%!important;left:0!important;right:0!important;transform:translateY(-50%)!important;margin:0!important}';
   // Runs twice (before and after load: the early hook doesn't always fire on Android).
   if (document.getElementById('rc-clean')) return;
   var st = document.createElement('style');
@@ -556,7 +558,7 @@ function useHold(paused: boolean | undefined) {
   return ref;
 }
 
-type EmbedProps = { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean };
+type EmbedProps = { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; onPage?: (dir: 1 | -1) => void };
 
 /**
  * queue: the reels full screen can swipe through (e.g. the Discover feed), in order.
@@ -612,6 +614,12 @@ function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onC
   const cur = useRef(start);
   cur.current = index;
   const close = () => onClose(ids[cur.current] ?? ids[start]);
+  const listRef = useRef<FlatList<number>>(null);
+  // The height can change just after opening (status bar, navigation bar settling). The list
+  // already jumped using the old height, so put the current reel back exactly on screen.
+  useEffect(() => {
+    if (h > 0) listRef.current?.scrollToOffset({ offset: cur.current * h, animated: false });
+  }, [h]);
   const onViewable = useRef(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
     const v = viewableItems[0];
     if (v?.index == null) return;
@@ -630,14 +638,25 @@ function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onC
     <Modal visible animationType="fade" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <StatusBar hidden />
       <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 28) }}>
-        <View style={{ flex: 1 }} onLayout={(e) => setH(Math.round(e.nativeEvent.layout.height))}>
+        <View style={{ flex: 1 }} onLayout={(e) => setH(e.nativeEvent.layout.height)}>
           {h > 0 ? (
             <FlatList
+              ref={listRef}
               data={ids}
               keyExtractor={(id) => String(id)}
               initialScrollIndex={start}
+              onMomentumScrollEnd={(e) => {
+                // Never rest between two reels: snap to the nearest one.
+                const y = e.nativeEvent.contentOffset.y;
+                const i = Math.round(y / h);
+                if (Math.abs(y - i * h) > 1) listRef.current?.scrollToOffset({ offset: i * h, animated: true });
+              }}
               getItemLayout={(_, i) => ({ length: h, offset: h * i, index: i })}
+              // Snap per reel: any flick, however short, moves exactly one reel that way (as in Instagram).
+              // Paging alone needs the fling to look like it passes half the screen, so short flicks bounced back.
               pagingEnabled
+              snapToInterval={h}
+              snapToAlignment="start"
               decelerationRate="fast"
               disableIntervalMomentum
               scrollEnabled={!lock}
@@ -654,8 +673,8 @@ function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onC
                 return (
                   <View style={{ height: h, backgroundColor: '#000' }}>
                     {/* The reel on screen plays; the ones either side stay loaded and still, so a swipe starts at once. */}
-                    {it && Math.abs(i - index) <= 1 && it.shortcode && it.kind !== 'link' ? (
-                      <Player item={it} height={h} autoplay paused={i !== index} startAt={i === start && !moved ? startAt : undefined} style={{ borderRadius: 0 }} />
+                    {it && (i === index || i === index + 1) && it.shortcode && it.kind !== 'link' ? (
+                      <Player item={it} height={h} autoplay paused={i !== index} onPage={(d) => listRef.current?.scrollToOffset({ offset: Math.max(0, Math.min(ids.length - 1, cur.current + d)) * h, animated: true })} startAt={i === start && !moved ? startAt : undefined} style={{ borderRadius: 0 }} />
                     ) : it?.thumb ? (
                       <Image source={{ uri: it.thumb }} style={{ flex: 1 }} resizeMode="contain" />
                     ) : null}
@@ -702,7 +721,7 @@ const SWIPE_JS = `
   var st = document.createElement('style');
   st.textContent = '.rc-track{transform:translate3d(var(--rc-x,0px),0,0)!important;transition:transform 280ms cubic-bezier(.2,.8,.2,1)!important}.rc-track.rc-drag{transition:none!important}';
   (document.head || document.documentElement).appendChild(st);
-  var ri = 0, x0 = 0, y0 = 0, t0 = 0, dir = 0, dx = 0, eat = false;
+  var ri = 0, x0 = 0, y0 = 0, t0 = 0, dir = 0, dx = 0, eat = false, vert = false, told = false, ly = 0, lx = 0;
   function post(o) { window.ReactNativeWebView.postMessage(JSON.stringify(o)); }
   function side() { return document.querySelector('.EmbedSidecar'); }
   function list() { var s = side(); return s && s.querySelector('ul'); }
@@ -720,6 +739,7 @@ const SWIPE_JS = `
   function place() {
     var t = track();
     if (!t) return;
+    if (!told) { told = true; post({ sidecar: 1 }); }
     var w = t.parentElement.getBoundingClientRect().width, n = count(), d = dir === 1 ? dx : 0;
     if ((ri === 0 && d > 0) || (ri === n - 1 && d < 0)) d = d * 0.3; // rubber band at the ends
     t.style.setProperty('--rc-x', (-ri * w + d) + 'px');
@@ -741,11 +761,12 @@ const SWIPE_JS = `
   function stop(e) { if (dir === 1 || eat) e.stopPropagation(); }
   ['pointermove', 'pointerup', 'pointercancel', 'mousemove', 'mouseup'].forEach(function (t) { document.addEventListener(t, stop, true); });
   document.addEventListener('touchstart', function (e) {
-    eat = false;
+    eat = false; vert = false;
     if (e.touches.length !== 1 || !side()) { dir = -1; return; }
-    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dir = 0; dx = 0;
+    x0 = lx = e.touches[0].clientX; y0 = ly = e.touches[0].clientY; t0 = Date.now(); dir = 0; dx = 0;
   }, { capture: true, passive: true });
   document.addEventListener('touchmove', function (e) {
+    if (e.touches.length === 1) { lx = e.touches[0].clientX; ly = e.touches[0].clientY; }
     if (e.touches.length !== 1 || dir < 0) return;
     var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
     if (dir === 0) {
@@ -754,14 +775,24 @@ const SWIPE_JS = `
         post({ hlock: 1 });
         var t = track();
         if (t) t.classList.add('rc-drag');
-      } else if (Math.abs(my) > 8) { dir = -1; return; } else return;
+      } else if (Math.abs(my) > 8) { dir = -1; vert = true; return; } else return;
     }
     dx = mx;
     place();
     e.stopPropagation();
   }, { capture: true, passive: true });
   function end(e) {
-    if (dir !== 1) { dir = 0; return; }
+    if (dir !== 1) {
+      // Full screen: the post keeps every touch (so a sideways swipe can't turn the page by
+      // accident); a clear up or down swipe asks for the next or previous reel instead.
+      var ch = e.changedTouches && e.changedTouches[0];
+      if (window.__rcPager && vert) {
+        var ey = ch && e.type === 'touchend' ? ch.clientY : ly, ex = ch && e.type === 'touchend' ? ch.clientX : lx;
+        var my = ey - y0, mx = ex - x0, dt = Math.max(1, Date.now() - t0);
+        if (Math.abs(my) > Math.abs(mx) && (Math.abs(my) > 60 || (Math.abs(my) > 25 && Math.abs(my) / dt > 0.3))) post({ vpage: my < 0 ? 1 : -1 });
+      }
+      vert = false; dir = 0; return;
+    }
     e.stopPropagation();
     var t = track(), w = t ? t.parentElement.getBoundingClientRect().width : 300;
     if (t) t.classList.remove('rc-drag');
@@ -873,7 +904,8 @@ function Zoomable({ children }: { children: React.ReactNode }) {
   );
 }
 
-function EmbedPlayer({ item, height, style, autoplay = false, compact = false, paused, startAt, onBlocked }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; startAt?: number; onBlocked: () => void }) {
+function EmbedPlayer({ item, height, style, autoplay = false, compact = false, paused, startAt, onBlocked, onPage }: { item: Item; height: number; style?: StyleProp<ViewStyle>; autoplay?: boolean; compact?: boolean; paused?: boolean; startAt?: number; onBlocked: () => void; onPage?: (dir: 1 | -1) => void }) {
+  const [sidecar, setSidecar] = useState(false); // a multi-photo post
   const web = useHold(paused);
   const extras = usePlayerExtras(item, web, paused, startAt);
   const uri = embedUrl(item.kind, item.shortcode);
@@ -897,8 +929,10 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
         source={{ uri }}
         style={{ backgroundColor: '#000' }}
         webviewDebuggingEnabled={__DEV__}
-        injectedJavaScriptBeforeContentLoaded={(web.heldAtStart ? 'window.__rcHold = true;' : '') + muteFlagJs() + CLEAN_JS}
-        injectedJavaScript={CLEAN_JS + READER_JS + playerJs(autoplay || round > 0) + NO_PINCH_JS + SWIPE_JS + gestureJs(false) + extras.js}
+        injectedJavaScriptBeforeContentLoaded={(web.heldAtStart ? 'window.__rcHold = true;' : '') + (onPage ? 'window.__rcPager = true;' : '') + muteFlagJs() + CLEAN_JS}
+        // In full screen a multi-photo post keeps its touches: the pager can't steal a sideways swipe.
+        nestedScrollEnabled={!!onPage && sidecar}
+        injectedJavaScript={(onPage ? 'window.__rcPager = true;' : '') + CLEAN_JS + READER_JS + playerJs(autoplay || round > 0) + NO_PINCH_JS + SWIPE_JS + gestureJs(false) + extras.js}
         onMessage={(e) => {
           let d: Read = {};
           try {
@@ -909,6 +943,8 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
           if (d.tick) return extras.tick(d.tick);
           if (d.muted !== undefined) return setSoundOff(!!d.muted);
           if (d.hlock !== undefined) return holdForSwipe(!!d.hlock);
+          if (d.sidecar) return setSidecar(true);
+          if (d.vpage) return onPage?.(d.vpage > 0 ? 1 : -1);
           if (d.ended) {
             onEnded(item.id);
             return setEnded(true);
@@ -1153,6 +1189,11 @@ const FULL_JS = `
   }
   function label(el) { return ((el.getAttribute('aria-label') || el.textContent || '') + '').trim(); }
   var unmuteTries = 0;
+  // Held (a reel next to the one on screen, loaded ahead): Instagram's page starts its video by
+  // itself, so stop anything that starts playing at once. It keeps buffering, and plays when let go.
+  document.addEventListener('play', function (e) {
+    if (window.__rcHold && e.target && e.target.tagName === 'VIDEO') e.target.pause();
+  }, true);
   function tick() {
     ticks++;
     addCss();
@@ -1184,6 +1225,7 @@ const FULL_JS = `
       // Sound on through Instagram's own audio button (setting v.muted gets undone).
       var muted = document.querySelector('[aria-label="Audio is muted"]');
       var tog = document.querySelector('[aria-label="Toggle audio"]');
+      if (window.__rcHold) { if (!v.paused) v.pause(); return; }
       if (!window.__rcMuted && muted && tog && unmuteTries < 6) { unmuteTries++; press(tog); }
       if (v.paused && !userPaused && !window.__rcUserPaused && !dl && !window.__rcHold && !window.__rcPress) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
       if (!v.paused) tell('playing');

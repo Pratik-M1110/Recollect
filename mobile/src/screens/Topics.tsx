@@ -91,7 +91,7 @@ function TopicView({ id }: { id: string }) {
           }}
         />
       </View>
-      <Grid items={list.slice(0, limit)} width={width - 36} onOpen={openDetail} />
+      <Grid items={list.slice(0, limit)} width={width - 36} onOpen={(rid) => openDetail(rid, list.map((x) => x.id))} />
       {list.length > limit ? <Btn kind="ghost" label={`Show more (${list.length - limit} left)`} onPress={() => setLimit((l) => l + PAGE)} /> : null}
     </View>
   );

@@ -28,7 +28,9 @@ type Store = {
   tab: Tab;
   setTab: (t: Tab) => void;
   detailId: number | null;
-  openDetail: (id: number) => void;
+  /** queue: the list it was opened from (e.g. a topic), so full screen on its page swipes through that list. */
+  openDetail: (id: number, queue?: number[]) => void;
+  detailQueue: number[] | null;
   closeDetail: () => void;
   topicOpen: string | null;
   openTopic: (id: string | null) => void;
@@ -104,6 +106,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Item[]>([]);
   const [tab, setTabState] = useState<Tab>('home');
   const [detailId, setDetailId] = useState<number | null>(null);
+  const [detailQueue, setDetailQueue] = useState<number[] | null>(null);
   const [topicOpen, setTopicOpen] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SaveSheet | null>(null);
   const [toast, setToast] = useState<Toast>(null);
@@ -262,8 +265,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const forgetWatched = useCallback((id: number) => setHistory((prev) => keepHistory(prev.filter((w) => w.id !== id))), [keepHistory]);
   const clearHistory = useCallback(() => setHistory(keepHistory([])), [keepHistory]);
 
-  const openDetail = useCallback((id: number) => {
+  const openDetail = useCallback((id: number, queue?: number[]) => {
     setDetailId(id);
+    setDetailQueue(queue ?? null);
     watched(id);
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, opened: i.opened + 1, lastOpened: Date.now() } : i)));
     db.markOpened(id).catch(() => {});
@@ -446,6 +450,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setTab,
       detailId,
       openDetail,
+      detailQueue,
       closeDetail: () => setDetailId(null),
       topicOpen,
       openTopic: setTopicOpen,
@@ -499,7 +504,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     // byId reads a ref; items in deps keeps consumers fresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, dbOpen, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, aiSort, setAiSort, aiSortNote, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen, factIds],
+    [ready, dbOpen, items, tab, setTab, detailId, openDetail, detailQueue, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, aiSort, setAiSort, aiSortNote, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen, factIds],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

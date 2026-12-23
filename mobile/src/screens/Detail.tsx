@@ -14,7 +14,7 @@ import { LearnPanel } from './LearnPanel';
 export function Detail({ id, playerAway }: { id: number; playerAway?: boolean }) {
   const t = useTheme();
   const { height } = useWindowDimensions();
-  const { byId, items, closeDetail, setTopics, remove, openDetail, showToast, setSearchQ, setTab, explored, toggleFav } = useStore();
+  const { byId, items, detailQueue, closeDetail, setTopics, remove, openDetail, showToast, setSearchQ, setTab, explored, toggleFav } = useStore();
   const it = byId(id);
   const [showCaption, setShowCaption] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -61,7 +61,7 @@ export function Detail({ id, playerAway }: { id: number; playerAway?: boolean })
         </View>
       </View>
 
-      {it.shortcode ? <Embed item={it} height={Math.max(380, Math.min(620, height * 0.64))} autoplay paused={playerAway && !it.listen} /> : <Cover item={it} style={{ width: '60%', alignSelf: 'center' }} />}
+      {it.shortcode ? <Embed item={it} height={Math.max(380, Math.min(620, height * 0.64))} autoplay paused={playerAway && !it.listen} queue={detailQueue ?? undefined} onExitFull={(id) => openDetail(id, detailQueue ?? undefined)} /> : <Cover item={it} style={{ width: '60%', alignSelf: 'center' }} />}
 
       <View style={{ gap: 6 }}>
         <Text style={{ fontFamily: F.heavy, fontSize: 24, lineHeight: 30, letterSpacing: -0.4, color: t.ink }}>{displayTitle(it)}</Text>
@@ -106,7 +106,7 @@ export function Detail({ id, playerAway }: { id: number; playerAway?: boolean })
 
       {next ? (
         <Pressable
-          onPress={() => openDetail(next.id)}
+          onPress={() => openDetail(next.id, detailQueue ?? undefined)}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: t.accentSoft, opacity: pressed ? 0.85 : 1 })}
         >
           <Cover item={next} style={{ width: 52 }} rounded={10} badge={false} />

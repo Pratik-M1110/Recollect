@@ -1,7 +1,7 @@
 // Instagram's public embed page (instagram.com/reel/<code>/embed/captioned/) — the same
 // player websites use, no login. We show it in Reel detail, and read the creator,
 // caption and cover image from it so search, topics and covers have real data.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, AppState, Easing, FlatList, Image, PanResponder, Modal, Pressable, StatusBar, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
@@ -603,12 +603,27 @@ function Player(props: EmbedProps & { startAt?: number }) {
  * Full screen, like Instagram's Reels viewer: one reel fills the phone, and swiping up or down
  * locks onto the next or previous one. Back or the shrink button closes it.
  */
-function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onClose: (id: number) => void }) {
+/** True inside full screen: clearing a gone reel there moves on to the next one instead of closing. */
+const InFullScreen = createContext(false);
+
+function FullScreen({ ids: all, start: startAll, onClose }: { ids: number[]; start: number; onClose: (id: number) => void }) {
   const { byId, watched, markSeen } = useStore();
+  // Reels cleared while swiping drop out, so the next one slides into their place (no blank page).
+  const ids = useMemo(() => all.filter((id) => byId(id)), [all, byId]);
+  const [start] = useState(() => Math.max(0, ids.indexOf(all[startAll])));
   const insets = useSafeAreaInsets();
   const lock = useZooming();
   const [h, setH] = useState(0);
   const [index, setIndex] = useState(start);
+  useEffect(() => {
+    // The last reel was cleared: step back onto the one before it.
+    if (ids.length && index > ids.length - 1) {
+      setIndex(ids.length - 1);
+      if (h > 0) listRef.current?.scrollToOffset({ offset: (ids.length - 1) * h, animated: false });
+    }
+    if (!ids.length) onClose(all[startAll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids.length]);
   const [moved, setMoved] = useState(false);
   const [startAt] = useState(() => lastPos.get(ids[start]));
   const cur = useRef(start);
@@ -635,6 +650,7 @@ function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onC
     return () => clearTimeout(tm);
   }, [curId, watched, markSeen]);
   return (
+    <InFullScreen.Provider value>
     <Modal visible animationType="fade" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
       <StatusBar hidden />
       <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 28) }}>
@@ -694,6 +710,7 @@ function FullScreen({ ids, start, onClose }: { ids: number[]; start: number; onC
         </Pressable>
       </View>
     </Modal>
+    </InFullScreen.Provider>
   );
 }
 
@@ -997,6 +1014,7 @@ function EmbedPlayer({ item, height, style, autoplay = false, compact = false, p
  */
 function BlockedCard({ item, compact, gone }: { item: Item; compact?: boolean; gone?: boolean }) {
   const { remove, showToast, setIgLoginOpen } = useStore();
+  const inFull = useContext(InFullScreen);
   const text = compact ? factText(item.caption, 240) : '';
   if (gone)
     return (
@@ -1008,7 +1026,7 @@ function BlockedCard({ item, compact, gone }: { item: Item; compact?: boolean; g
         </Text>
         <Pressable
           onPress={() => {
-            remove(item.id).catch(() => {});
+            remove(item.id, { stay: inFull }).catch(() => {});
             showToast('Cleared from Recollect');
           }}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', opacity: pressed ? 0.8 : 1 })}

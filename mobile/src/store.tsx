@@ -41,7 +41,8 @@ type Store = {
   save: (p: ParsedShare, source: string) => Promise<{ item: Item; existed: boolean }>;
   update: (id: number, patch: ItemPatch) => Promise<void>;
   setTopics: (id: number, cats: string[]) => Promise<void>;
-  remove: (id: number) => Promise<void>;
+  /** stay: removed while swiping in full screen: the reel page moves to the next reel instead of closing. */
+  remove: (id: number, opts?: { stay?: boolean }) => Promise<void>;
   /** Heart / un-heart a reel. Returns true when it became a favourite. */
   toggleFav: (id: number) => boolean;
   searchQ: string;
@@ -248,9 +249,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setTopics = useCallback((id: number, cats: string[]) => update(id, { cats: cats.length ? cats : ['other'], filedBy: 'you' }), [update]);
 
-  const remove = useCallback(async (id: number) => {
+  const detailRef = useRef<{ id: number | null; queue: number[] | null }>({ id: null, queue: null });
+  detailRef.current = { id: detailId, queue: detailQueue };
+  const remove = useCallback(async (id: number, opts?: { stay?: boolean }) => {
     setItems((prev) => prev.filter((i) => i.id !== id));
-    setDetailId(null);
+    const { id: open, queue } = detailRef.current;
+    if (queue?.includes(id)) setDetailQueue(queue.filter((x) => x !== id));
+    if (!opts?.stay) setDetailId(null);
+    else if (open === id) {
+      // The reel page under full screen was this one: move it to its neighbour, so full screen stays open.
+      const i = queue?.indexOf(id) ?? -1;
+      const next = i >= 0 ? (queue![i + 1] ?? queue![i - 1]) : undefined;
+      setDetailId(next ?? null);
+    }
     await db.deleteItem(id);
   }, []);
 

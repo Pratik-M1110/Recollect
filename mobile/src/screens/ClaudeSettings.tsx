@@ -10,7 +10,7 @@ import { clearOpenAIKey, getOpenAIKey, listenSupported, setOpenAIKey, testOpenAI
 
 export function ClaudeSettings() {
   const t = useTheme();
-  const { claudeModel, setClaudeModel, showToast } = useStore();
+  const { claudeModel, setClaudeModel, showToast, aiSort, setAiSort, aiSortNote } = useStore();
   const [has, setHas] = useState<boolean | null>(null);
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
@@ -85,6 +85,16 @@ export function ClaudeSettings() {
       <Text style={{ fontFamily: F.regular, fontSize: 13, lineHeight: 18, color: t.muted }}>
         {modelInfo(claudeModel).blurb}. You can switch for each question too.
       </Text>
+
+      <Text style={{ fontFamily: F.semi, fontSize: 14, color: t.ink, marginTop: 4 }}>Sort leftovers with AI</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Chip label="Off" on={!aiSort} onPress={() => setAiSort(false)} />
+        <Chip label="On" on={aiSort} onPress={() => setAiSort(true)} />
+      </View>
+      <Text style={{ fontFamily: F.regular, fontSize: 13, lineHeight: 18, color: t.muted }}>
+        Reels Recollect can't place go to Claude Haiku, which picks a topic only when it's sure. Just the caption, hashtags and creator are sent. Costs a few paise per hundred reels.
+      </Text>
+      {aiSort && aiSortNote ? <Text style={{ fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: t.ink }}>{aiSortNote}</Text> : null}
     </Card>
   );
 }

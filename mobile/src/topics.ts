@@ -24,7 +24,8 @@ export const TOPICS: Topic[] = [
   { id: 'govt', name: 'Govt, legal & life hacks', emoji: '🏛️', words: ['government', 'govt', 'sarkari', 'scheme', 'schemes', 'yojana', 'aadhaar', 'aadhar', 'pan card', 'passport', 'voter', 'rights', 'law', 'laws', 'legal', 'consumer', 'court', 'police', 'rto', 'traffic', 'challan', 'property', 'inheritance', 'unclaimed', 'portal', 'gov', 'fir', 'complaint', 'refund', 'scam', 'scams', 'fraud', 'lifehacks', 'life hacks', 'hacks', 'subsidy', 'pension', 'certificate', 'ration', 'electricity', 'gst'] },
   { id: 'health', name: 'Health & fitness', emoji: '💪', words: ['health', 'healthy', 'fitness', 'workout', 'gym', 'exercise', 'exercises', 'yoga', 'mobility', 'posture', 'stretch', 'stretching', 'diet', 'nutrition', 'protein', 'weightloss', 'fatloss', 'skincare', 'sleep', 'backpain', 'pain', 'muscle', 'doctor', 'disease', 'vitamin', 'vitamins', 'healthylifestyle', 'mentalhealth', 'oralcare', 'hair', 'hairfall'] },
   { id: 'mindset', name: 'Mindset & productivity', emoji: '🧠', words: ['motivation', 'motivational', 'discipline', 'productivity', 'productive', 'habit', 'habits', 'mindset', 'selfimprovement', 'self improvement', 'studytips', 'study', 'success', 'successmindset', 'psychology', 'routine', 'focus', 'goals', 'selflove', 'confidence', 'communication', 'books', 'book', 'reading', 'stoic', 'stoicism', 'lifelessons', 'personalgrowth'] },
-  { id: 'travel', name: 'Travel & food', emoji: '✈️', words: ['travel', 'trip', 'trips', 'travelguide', 'cafe', 'cafes', 'food', 'foodie', 'restaurant', 'restaurants', 'recipe', 'recipes', 'places', 'place', 'trek', 'trekking', 'beach', 'hotel', 'hotels', 'flight', 'flights', 'visa', 'itinerary', 'goa', 'manali', 'pune', 'mumbai', 'bangalore', 'street food'] },
+  { id: 'food', name: 'Food & recipes', emoji: '🍳', words: ['food', 'foodie', 'foodies', 'recipe', 'recipes', 'cooking', 'cook', 'chef', 'kitchen', 'bake', 'baking', 'cake', 'cakes', 'dessert', 'desserts', 'snack', 'snacks', 'breakfast', 'lunch', 'dinner', 'meal', 'meals', 'mealprep', 'microwave', 'airfryer', 'air fryer', 'homemade', 'easyrecipe', 'easyrecipes', 'quickrecipe', 'quickrecipes', 'tasty', 'delicious', 'yummy', 'chocolate', 'paneer', 'curry', 'biryani', 'maggi', 'pasta', 'pizza', 'sandwich', 'salad', 'smoothie', 'coffee', 'paratha', 'dosa', 'idli', 'chutney', 'masala', 'sabzi', 'noodles', 'how to make', 'indianfood', 'vegrecipes', 'healthyrecipes'] },
+  { id: 'travel', name: 'Travel & places', emoji: '✈️', words: ['travel', 'trip', 'trips', 'travelguide', 'cafe', 'cafes', 'restaurant', 'restaurants', 'places', 'place', 'trek', 'trekking', 'beach', 'hotel', 'hotels', 'flight', 'flights', 'visa', 'itinerary', 'goa', 'manali', 'pune', 'mumbai', 'bangalore', 'street food'] },
   { id: 'gadgets', name: 'Gadgets, shopping & cars', emoji: '🛍️', words: ['gadget', 'gadgets', 'techgadgets', 'amazonfinds', 'amazon', 'flipkart', 'shopping', 'gift', 'gifts', 'car', 'cars', 'bike', 'bikes', 'dji', 'drone', 'camera', 'headphones', 'earbuds', 'laptop', 'laptops', 'phone', 'smartwatch', 'setup', 'desk setup', 'luxury', 'deal', 'deals', 'unboxing'] },
   { id: 'fun', name: 'Facts & fun', emoji: '✨', words: ['facts', 'fact', 'science', 'universe', 'space', 'history', 'didyouknow', 'did you know', 'funny', 'meme', 'memes', 'comedy', 'trolls', 'games', 'game', 'gaming', 'puzzle', 'riddle', 'knowledge', 'amazing', 'mystery'] },
 ];
@@ -108,8 +109,11 @@ export function topicsFor(input: { caption: string; title?: string; note?: strin
 
 type Assignable = { id: number; caption: string; creator: string; title: string; note: string; folders: string[]; cats: string[]; filedBy: string };
 
+/** filedBy prefix for reels Claude sorted (claude.ts sortLeftovers): kept until the rules find a topic themselves. */
+export const AI_FILED = 'Claude: ';
+
 /** Bump when the rules change: the store then re-sorts every reel you haven't sorted yourself. */
-export const TOPIC_RULES_VERSION = 1;
+export const TOPIC_RULES_VERSION = 2;
 
 /**
  * Topics for every reel you didn't pick yourself. Keyword rules first; reels they can't place
@@ -125,6 +129,10 @@ export function assignTopics(items: Assignable[]): { id: number; cats: string[];
       continue;
     }
     const p = topicsFor({ caption: it.caption, title: it.title, note: it.note, folders: it.folders });
+    if (p.topics[0] === OTHER.id && it.filedBy.startsWith(AI_FILED) && it.cats[0] !== OTHER.id) {
+      labelled.push({ id: it.id, cats: it.cats, caption: it.caption, creator: it.creator, title: it.title, note: it.note });
+      continue;
+    }
     picks.set(it.id, { cats: p.topics, filedBy: p.why.length ? `Mentions ${p.why.join(', ')}` : '' });
     if (p.topics[0] !== OTHER.id) labelled.push({ id: it.id, cats: p.topics, caption: it.caption, creator: it.creator, title: it.title, note: it.note });
   }
@@ -149,6 +157,6 @@ export function assignTopics(items: Assignable[]): { id: number; cats: string[];
 export const TOPIC_TINT: Record<string, string> = {
   dsa: '#7c8cff', jobs: '#e0a458', interview: '#c084fc', ai: '#8b7bff', websites: '#4fb3d9', webdev: '#f472b6',
   backend: '#60a5fa', devops: '#38bdf8', opensource: '#a3a3b5', code: '#6ee7b7', security: '#f87171', money: '#facc15',
-  business: '#fb923c', govt: '#94a3b8', health: '#4ade80', mindset: '#f0abfc', travel: '#2dd4bf', gadgets: '#fda4af', fun: '#fde68a',
+  business: '#fb923c', govt: '#94a3b8', health: '#4ade80', mindset: '#f0abfc', travel: '#2dd4bf', food: '#fbbf77', gadgets: '#fda4af', fun: '#fde68a',
 };
 export const tintFor = (id: string): string => TOPIC_TINT[id] ?? '#8b8b9a';

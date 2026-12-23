@@ -57,23 +57,44 @@ export function factText(caption: string, max = 300): string {
   return text;
 }
 
-export function factScore(it: Src): number {
-  const text = factText(it.caption, 600);
-  if (text.length < 50) return 0;
+export function factScore(it: Src, min = 0): number {
+  if (it.caption.length < 50) return 0;
+  // Cheap signals first: if they can't reach the bar, skip the costly clean-up and penalty checks.
   let s = 0;
   for (const [re, w] of CUES) if (re.test(it.caption)) s += w;
-  for (const [re, w] of PENALTY) if (re.test(it.caption)) s -= w;
   if (it.cats.some((c) => c === 'govt' || c === 'fun' || c === 'money' || c === 'health' || c === 'security')) s += 1;
+  if (s < min) return 0;
+  const text = factText(it.caption, 600);
+  if (text.length < 50) return 0;
+  for (const [re, w] of PENALTY) if (re.test(it.caption)) s -= w;
   if (it.cats.includes('jobs')) s -= 1.5;
   // Very short or very long captions explain less well in a card.
   if (text.length < 90) s -= 1;
   return Math.max(0, s);
 }
 
+/**
+ * The same as factPool, but scores in small batches and lets the screen draw in between, so a big
+ * library never freezes the app. Returns the ids of the best candidates, strongest first.
+ */
+export async function factPoolIds<T extends Src>(items: T[], size = 60, batch = 150): Promise<number[]> {
+  const scored: { id: number; s: number }[] = [];
+  for (let i = 0; i < items.length; i += batch) {
+    const end = Math.min(items.length, i + batch);
+    for (let k = i; k < end; k++) {
+      const s = factScore(items[k], 3);
+      if (s >= 3) scored.push({ id: items[k].id, s });
+    }
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  scored.sort((a, b) => b.s - a.s);
+  return scored.slice(0, size).map((x) => x.id);
+}
+
 /** The best candidates, strongest first. */
 export function factPool<T extends Src>(items: T[], size = 150): T[] {
   return items
-    .map((it) => ({ it, s: factScore(it) }))
+    .map((it) => ({ it, s: factScore(it, 3) }))
     .filter((x) => x.s >= 3)
     .sort((a, b) => b.s - a.s)
     .slice(0, size)

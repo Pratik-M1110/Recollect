@@ -2,9 +2,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as db from './db';
 import type { ImportEntry, ImportStats, Item, ItemPatch, Note } from './db';
-import { DEFAULT_MODEL } from './claude';
+import { DEFAULT_MODEL, getApiKey, sortCandidates, sortLeftovers } from './claude';
 import { isShareLink, resolveShareLink, type ParsedShare } from './instagram';
 import { assignTopics, TOPIC_RULES_VERSION } from './topics';
+import { factPoolIds } from './facts';
 import type { ThemeMode } from './theme';
 
 export type Tab = 'home' | 'discover' | 'search' | 'topics';
@@ -22,6 +23,8 @@ type Store = {
   dbOpen: boolean;
   items: Item[];
   byId: (id: number) => Item | undefined;
+  /** "Did you know?" candidates (ids, best first). Saved, so Home shows them at once; null until known. */
+  factIds: number[] | null;
   tab: Tab;
   setTab: (t: Tab) => void;
   detailId: number | null;
@@ -71,6 +74,11 @@ type Store = {
   setLearn: (id: number, learn: number) => void;
   claudeModel: string;
   setClaudeModel: (m: string) => void;
+  /** Opt-in: reels the rules leave in Everything else are sorted by Claude Haiku (claude.ts). */
+  aiSort: boolean;
+  setAiSort: (on: boolean) => void;
+  /** What the last AI sort did, for Settings. */
+  aiSortNote: string;
   journalOpen: boolean;
   setJournalOpen: (v: boolean) => void;
   /** Recently watched, newest first (one entry per reel). Kept on the phone only. */
@@ -110,9 +118,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [igLoginOpen, setIgLoginOpen] = useState(false);
   const [notes, setNotes] = useState<Note[]>([]);
   const [claudeModel, setClaudeModelState] = useState(DEFAULT_MODEL);
+  const [aiSort, setAiSortState] = useState(false);
+  const [aiSortNote, setAiSortNote] = useState('');
+  const aiTried = useRef<Set<number>>(new Set());
+  const aiBusy = useRef(false);
+  const aiFailedAt = useRef(0);
   const [journalOpen, setJournalOpen] = useState(false);
   const [history, setHistory] = useState<Watch[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [factIds, setFactIds] = useState<number[] | null>(null);
+  const factFor = useRef(-1);
   const histSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const itemsRef = useRef(items);
@@ -149,6 +164,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!h) h = it.filter((i) => i.lastOpened).sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0)).slice(0, HISTORY_MAX).map((i) => ({ id: i.id, at: i.lastOpened ?? 0 }));
       setHistory(h);
       setClaudeModelState(await db.kvGet<string>('claude-model', DEFAULT_MODEL));
+      aiTried.current = new Set(await db.kvGet<number[]>('ai-sort-tried', []));
+      setAiSortNote(await db.kvGet<string>('ai-sort-note', ''));
+      setAiSortState(await db.kvGet<boolean>('ai-sort', false));
+      const fp = await db.kvGet<{ n: number; ids: number[] } | null>('fact-pool', null);
+      if (fp) {
+        factFor.current = fp.n;
+        setFactIds(fp.ids);
+      }
       const version = await db.kvGet<number>('topic-rules', 0);
       if (version !== TOPIC_RULES_VERSION || it.some((i) => !i.cats.length)) {
         it = await retopic(it);
@@ -311,6 +334,52 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const setAiSort = useCallback((on: boolean) => {
+    setAiSortState(on);
+    aiFailedAt.current = 0;
+    db.kvSet('ai-sort', on).catch(() => {});
+  }, []);
+
+  // AI sort: a few seconds after the library settles, ask Haiku about reels still in Everything else
+  // that it hasn't seen. Each reel is asked about once; failures wait 10 minutes.
+  // Changes when a reel becomes worth asking about (a new share, or its caption arriving).
+  const aiTodo = useMemo(() => (ready && aiSort ? sortCandidates(items, aiTried.current).length : 0), [ready, aiSort, items]);
+  useEffect(() => {
+    if (!aiTodo) return;
+    const t = setTimeout(async () => {
+      if (aiBusy.current || Date.now() - aiFailedAt.current < 600_000) return;
+      const todo = sortCandidates(itemsRef.current, aiTried.current);
+      if (!todo.length || !(await getApiKey())) return;
+      aiBusy.current = true;
+      try {
+        const r = await sortLeftovers(todo, (done, total) => total > 50 && setAiSortNote(`Sorting with Claude… ${done} of ${total}`));
+        // Keep only reels you haven't sorted yourself in the meantime.
+        const now = new Map(itemsRef.current.map((i) => [i.id, i]));
+        const changes = r.changes.filter((c) => now.get(c.id)?.filedBy !== 'you' && now.get(c.id)?.cats[0] === 'other');
+        if (changes.length) {
+          await db.setTopicsMany(changes);
+          const byChange = new Map(changes.map((c) => [c.id, c]));
+          setItems((prev) => prev.map((i) => (byChange.has(i.id) ? { ...i, ...byChange.get(i.id)! } : i)));
+        }
+        for (const id of r.tried) aiTried.current.add(id);
+        await db.kvSet('ai-sort-tried', [...aiTried.current]);
+        const prevTotal = await db.kvGet<{ sorted: number; usd: number }>('ai-sort-total', { sorted: 0, usd: 0 });
+        const total = { sorted: prevTotal.sorted + changes.length, usd: prevTotal.usd + r.usd };
+        await db.kvSet('ai-sort-total', total);
+        const note = `Claude has sorted ${total.sorted} reel${total.sorted === 1 ? '' : 's'} so far · ≈ ₹${(total.usd * 88).toFixed(2)} in total`;
+        setAiSortNote(note);
+        await db.kvSet('ai-sort-note', note);
+        if (changes.length) showToast(`Claude sorted ${changes.length} reel${changes.length === 1 ? '' : 's'} ✓`);
+      } catch (e) {
+        aiFailedAt.current = Date.now();
+        setAiSortNote(e instanceof Error ? e.message : String(e));
+      } finally {
+        aiBusy.current = false;
+      }
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [aiTodo, showToast]);
+
   const setClaudeModel = useCallback((m: string) => {
     setClaudeModelState(m);
     db.kvSet('claude-model', m).catch(() => {});
@@ -328,6 +397,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const explored = useCallback((it: Item) => it.opened > 0 || seen.has(it.id), [seen]);
+
+  // Picking "Did you know?" reads every caption, which takes seconds on a big library and a slow
+  // phone. So it never runs during start-up: Home shows the saved pick, and a fresh one is made in
+  // the background a moment later, only when the number of reels has changed.
+  useEffect(() => {
+    if (!ready || factFor.current === items.length) return;
+    let gone = false;
+    const t = setTimeout(async () => {
+      const n = itemsRef.current.length;
+      const ids = await factPoolIds(itemsRef.current, 60);
+      if (gone) return;
+      factFor.current = n;
+      setFactIds(ids);
+      db.kvSet('fact-pool', { n, ids }).catch(() => {});
+    }, 1500);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [ready, items.length]);
 
   // Lookups by id happen on every render of every list: keep an index instead of scanning.
   const indexRef = useRef<{ src: Item[]; map: Map<number, Item> }>({ src: [], map: new Map() });
@@ -395,6 +484,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setLearn,
       claudeModel,
       setClaudeModel,
+      aiSort,
+      setAiSort,
+      aiSortNote,
       journalOpen,
       setJournalOpen,
       history,
@@ -403,10 +495,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearHistory,
       historyOpen,
       setHistoryOpen,
+      factIds,
     }),
     // byId reads a ref; items in deps keeps consumers fresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, dbOpen, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen],
+    [ready, dbOpen, items, tab, setTab, detailId, openDetail, topicOpen, sheet, toast, showToast, save, update, setTopics, remove, toggleFav, searchQ, importSaves, importOpen, themeMode, setThemeMode, seen, markSeen, explored, discoverTopic, playlist, playReels, addOpen, igSignedIn, setIgSignedIn, igLoginOpen, notes, addNote, removeNote, setLearn, claudeModel, setClaudeModel, aiSort, setAiSort, aiSortNote, journalOpen, history, watched, forgetWatched, clearHistory, historyOpen, factIds],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

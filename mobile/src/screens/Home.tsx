@@ -8,7 +8,7 @@ import { F, useTheme } from '../theme';
 import { Icon } from '../icons';
 import { Btn, CountUp, Deck, GlowCard, IconBtn, NewDot, Press, SearchBox, Section, Shelf, Stagger, Title, TopicTile } from '../ui';
 import { agoTxt, dayKey, shuffled } from '../logic';
-import { factPool, factText } from '../facts';
+import { factText } from '../facts';
 import { TOPICS, topicById } from '../topics';
 import type { Item } from '../db';
 
@@ -54,7 +54,8 @@ export function Home() {
   const { width } = useWindowDimensions();
   const { items, setTab, playReels, openTopic, setImportOpen, setAddOpen, explored, setDiscoverTopic, notes, setJournalOpen, history, byId, setHistoryOpen } = useStore();
 
-  const facts = useMemo(() => shuffled(factPool(items, 60), dayKey()).slice(0, 10), [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { factIds } = useStore();
+  const facts = useMemo(() => shuffled((factIds ?? []).map(byId).filter((x): x is Item => !!x), dayKey()).slice(0, 10), [factIds, byId, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [factIdx, setFactIdx] = useState(0);
 
   const topicStats = useMemo(() => {

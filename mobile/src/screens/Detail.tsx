@@ -7,7 +7,7 @@ import { Icon } from '../icons';
 import { Card, Chip, Cover, IconBtn, Press, Row } from '../ui';
 import { Embed } from '../embed';
 import { agoTxt, displayTitle, hashtags, related } from '../logic';
-import { ALL_TOPICS, topicById } from '../topics';
+import { AI_FILED, ALL_TOPICS, topicById } from '../topics';
 import { DeleteSheet } from './DeleteSheet';
 import { LearnPanel } from './LearnPanel';
 
@@ -97,7 +97,7 @@ export function Detail({ id, playerAway }: { id: number; playerAway?: boolean })
           </View>
         ) : (
           <Text style={{ fontFamily: F.regular, fontSize: 13, color: t.muted }}>
-            {it.filedBy === 'you' ? 'You picked this topic.' : it.filedBy ? `Sorted by Recollect · ${it.filedBy}` : it.enriched === 0 ? 'Reading the caption to sort it…' : 'Sorted by Recollect.'}
+            {it.filedBy === 'you' ? 'You picked this topic.' : it.filedBy.startsWith(AI_FILED) ? `Sorted by Claude · ${it.filedBy.slice(AI_FILED.length)}` : it.filedBy ? `Sorted by Recollect · ${it.filedBy}` : it.enriched === 0 ? 'Reading the caption to sort it…' : 'Sorted by Recollect.'}
           </Text>
         )}
       </View>

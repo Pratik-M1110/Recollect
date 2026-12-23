@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { File } from 'expo-file-system';
 import type { ChatMsg, Item, Note } from './db';
 import { displayTitle } from './logic';
-import { topicById } from './topics';
+import { AI_FILED, OTHER, TOPICS, topicById } from './topics';
 
 // The SDK loads on first use, not at app start: it is large, and in dev builds React Refresh
 // trips over an import cycle inside it when it loads with everything else.
@@ -300,4 +300,94 @@ export async function testKey(k: string): Promise<string | null> {
     if (e instanceof SDK().AuthenticationError) return "That key wasn't accepted. Copy it again from the Claude Console (all of it, starting with sk-ant-) and paste it here.";
     return explain(e);
   }
+}
+
+/* ---------- Sorting leftovers ---------- */
+
+// Reels the keyword rules leave in "Everything else" get one look from Haiku (cheap): only their
+// caption, hashtags, creator handle and old Instagram folder names are sent. Haiku must answer with one of
+// the existing topic ids (structured output), and files a reel only when it's sure.
+const SORT_MODEL = 'claude-haiku-5-5';
+const SORT_BATCH = 50;
+
+const SORT_SYSTEM = `You sort someone's saved Instagram reels into topics. For each numbered reel you get its creator, caption (often with hashtags) and sometimes the name of the Instagram folder it was saved in. Pick the one topic it is mainly about, from this list:
+${TOPICS.map((t) => `${t.id}: ${t.name}`).join('\n')}
+${OTHER.id}: none of these, or there isn't enough text to tell
+
+Set sure to true only when the text clearly says what the reel is about. A caption that is just a hook ("wait for it", "comment LINK"), emojis, or generic hashtags is not enough: answer ${OTHER.id} with sure false. "why" is at most 6 words naming the clue, e.g. "cookie recipe in microwave".`;
+
+const SORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    results: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          n: { type: 'integer' },
+          topic: { type: 'string', enum: [...TOPICS.map((t) => t.id), OTHER.id] },
+          sure: { type: 'boolean' },
+          why: { type: 'string' },
+        },
+        required: ['n', 'topic', 'sure', 'why'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['results'],
+  additionalProperties: false,
+};
+
+/** Reels worth asking about: still in Everything else, not sorted by you or Claude, with some text. */
+export function sortCandidates(items: Item[], tried: Set<number>): Item[] {
+  return items.filter((it) => it.cats.length === 1 && it.cats[0] === OTHER.id && it.filedBy !== 'you' && !it.filedBy.startsWith(AI_FILED) && !tried.has(it.id) && it.caption.replace(/\s+/g, '').length >= 3);
+}
+
+export type SortResult = { changes: { id: number; cats: string[]; filedBy: string }[]; tried: number[]; usd: number };
+
+/** Asks Haiku about the given reels in batches of 50. Stops early (keeping what's done) if a batch fails. */
+export async function sortLeftovers(items: Item[], onBatch?: (done: number, total: number) => void): Promise<SortResult> {
+  const key = await getApiKey();
+  if (!key) throw new ClaudeError('Add your Claude API key in Settings first.');
+  const client = new (SDK())({ apiKey: key, maxRetries: 2 });
+  const valid = new Set(TOPICS.map((t) => t.id));
+  const out: SortResult = { changes: [], tried: [], usd: 0 };
+  for (let i = 0; i < items.length; i += SORT_BATCH) {
+    const batch = items.slice(i, i + SORT_BATCH);
+    const text = batch
+      .map((it, j) => [`[${j + 1}]${it.creator ? ` @${it.creator}` : ''}`, it.folders.length ? `folder: ${it.folders.join(', ')}` : '', it.caption.trim().replace(/\s+/g, ' ').slice(0, 400)].filter(Boolean).join('\n'))
+      .join('\n\n');
+    let res: Anthropic.Message;
+    try {
+      res = await client.messages.create({
+        model: SORT_MODEL,
+        max_tokens: 4000,
+        system: SORT_SYSTEM,
+        messages: [{ role: 'user', content: text }],
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: SORT_SCHEMA } },
+      });
+    } catch (e) {
+      if (out.tried.length) break;
+      throw new ClaudeError(explain(e));
+    }
+    out.usd += costOf(res as unknown as Anthropic.Beta.BetaMessage);
+    if (res.stop_reason !== 'end_turn') continue; // cut off or declined: these stay as they are, asked again later
+    const raw = res.content.find((b): b is Anthropic.TextBlock => b.type === 'text')?.text ?? '';
+    let parsed: { results?: { n?: unknown; topic?: unknown; sure?: unknown; why?: unknown }[] };
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    for (const r of parsed.results ?? []) {
+      const n = typeof r.n === 'number' ? r.n : NaN;
+      const it = batch[n - 1];
+      if (!it || typeof r.topic !== 'string' || !valid.has(r.topic) || r.sure !== true) continue;
+      const why = typeof r.why === 'string' ? r.why.trim().slice(0, 60) : '';
+      out.changes.push({ id: it.id, cats: [r.topic], filedBy: AI_FILED + (why || topicById(r.topic).name) });
+    }
+    out.tried.push(...batch.map((it) => it.id));
+    onBatch?.(Math.min(i + SORT_BATCH, items.length), items.length);
+  }
+  return out;
 }
